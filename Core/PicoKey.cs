@@ -36,7 +36,7 @@ public sealed class PicoKey : IDisposable
 
     public PicoKey(Device device)
     {
-        if (!device.IsPico) throw new DeviceError("设备 USB 标识不匹配。");
+        if (!device.IsPico) throw new DeviceError(Ui.UsbMismatch);
         Device = device;
         InitializeThread();
         handle = fido_dev_new();
@@ -58,15 +58,15 @@ public sealed class PicoKey : IDisposable
         Check(fido_dev_get_cbor_info(handle, info));
         var guid = Bytes(fido_cbor_info_aaguid_ptr(info), fido_cbor_info_aaguid_len(info));
         if (guid.Length != 16 || new Guid(guid, bigEndian: true) != Guid.Parse(DeviceInfo.Aaguid))
-            throw new DeviceError("设备 AAGUID 与 PICO FIDO 不符，已阻止访问。");
+            throw new DeviceError(Ui.GuidMismatch);
 
         var options = new Dictionary<string, bool>();
         nint names = fido_cbor_info_options_name_ptr(info), flags = fido_cbor_info_options_value_ptr(info);
         var count = fido_cbor_info_options_len(info);
-        if (names == 0 || flags == 0 || count > 256) throw new DeviceError("设备未报告有效的 FIDO 功能。");
+        if (names == 0 || flags == 0 || count > 256) throw new DeviceError(Ui.MissingFido);
         for (int i = 0; i < (int)count; i++)
             options[Text(Marshal.ReadIntPtr(names, i * IntPtr.Size))] = Marshal.ReadByte(flags, i) != 0;
-        if (!options.TryGetValue("clientPin", out var hasPin)) throw new DeviceError("设备未报告 PIN 支持状态。");
+        if (!options.TryGetValue("clientPin", out var hasPin)) throw new DeviceError(Ui.MissingPinStatus);
         int? retries = hasPin && fido_dev_get_retry_count(handle, out int left) == 0 ? left : null;
         return Info = new(fido_cbor_info_fwversion(info), hasPin, retries,
             Math.Max(4, checked((int)fido_cbor_info_minpinlen(info))), fido_cbor_info_new_pin_required(info) != 0,
@@ -76,7 +76,7 @@ public sealed class PicoKey : IDisposable
     public Inventory Read(string pin, CancellationToken stop = default)
     {
         Lock();
-        if (!Inspect().CanRead) throw new DeviceError("请先检查设备 PIN 和凭据管理支持状态。");
+        if (!Inspect().CanRead) throw new DeviceError(Ui.CheckManagement);
         using var secret = new Secret(pin);
         using var meta = new Owned(fido_credman_metadata_new(), fido_credman_metadata_free);
         Check(fido_credman_get_dev_metadata(handle, meta, secret.Pointer));
@@ -97,13 +97,13 @@ public sealed class PicoKey : IDisposable
             {
                 stop.ThrowIfCancellationRequested();
                 string site = Text(fido_credman_rp_id(sites, i));
-                if (site.Length == 0) throw new DeviceError("设备返回了空的网站标识。");
+                if (site.Length == 0) throw new DeviceError(Ui.MissingSite);
                 using var rows = new Owned(fido_credman_rk_new(), fido_credman_rk_free);
                 Check(fido_credman_get_dev_rk(handle, site, rows, secret.Pointer));
                 for (nuint j = 0; j < fido_credman_rk_count(rows); j++)
                 {
                     var row = fido_credman_rk(rows, j);
-                    if (row == 0) throw new DeviceError("凭据数据不完整。");
+                    if (row == 0) throw new DeviceError(Ui.MissingData);
                     keys.Add(new(site, Text(fido_cred_user_name(row)), Text(fido_cred_display_name(row)),
                         Bytes(fido_cred_id_ptr(row), fido_cred_id_len(row)),
                         Bytes(fido_cred_user_id_ptr(row), fido_cred_user_id_len(row))));
@@ -112,7 +112,7 @@ public sealed class PicoKey : IDisposable
         }
         stop.ThrowIfCancellationRequested();
         if ((ulong)keys.Count != existing || keys.DistinctBy(x => x.Identifier).Count() != keys.Count)
-            throw new DeviceError("凭据数量与设备报告不一致，请重新读取。");
+            throw new DeviceError(Ui.CountMismatch);
         return snapshot = new(keys.OrderBy(x => x.Site).ThenBy(x => x.Title).ToArray(), remaining);
     }
 
@@ -120,13 +120,13 @@ public sealed class PicoKey : IDisposable
     {
         InitializeThread();
         if (handle == 0 || snapshot?.Keys.Any(k => ReferenceEquals(k, key)) != true)
-            throw new DeviceError("列表已过期，请重新读取后操作。");
+            throw new DeviceError(Ui.ListExpired);
         Lock();
     }
 
     public void Rename(Passkey key, string account, string display, string pin)
     {
-        if (!key.CanRename) throw new DeviceError("无法确认此凭据使用稳定密钥，已禁止改名。");
+        if (!key.CanRename) throw new DeviceError(Ui.UnsafeRename);
         Policy.Name(account);
         Policy.Name(display);
         RequireCurrent(key);
@@ -148,7 +148,7 @@ public sealed class PicoKey : IDisposable
     {
         Lock();
         var state = Inspect();
-        if (state.HasPin != (current != null) || state.Retries == 0) throw new DeviceError("PIN 状态已变化，请检查设备。");
+        if (state.HasPin != (current != null) || state.Retries == 0) throw new DeviceError(Ui.PinChanged);
         using var oldPin = new Secret(current);
         using var newPin = new Secret(Policy.NewPin(next, repeat, state.Minimum, current));
         Check(fido_dev_set_pin(handle, newPin.Pointer, oldPin.Pointer));
@@ -167,7 +167,7 @@ public sealed class PicoKey : IDisposable
     private static string Text(nint p) => Marshal.PtrToStringUTF8(p) ?? "";
     private static byte[] Bytes(nint p, nuint n)
     {
-        if (p == 0 || n is 0 or > 65535) throw new DeviceError("设备返回的标识无效。");
+        if (p == 0 || n is 0 or > 65535) throw new DeviceError(Ui.InvalidId);
         var data = new byte[(int)n];
         Marshal.Copy(p, data, 0, data.Length);
         return data;

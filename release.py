@@ -1,8 +1,11 @@
-"""Cross-publish a Windows x64 ZIP from Linux. Signing is opt-in."""
+"""Publish a Windows x64 ZIP from Windows or Linux. Signing is opt-in."""
 import argparse
 import base64
 from hashlib import sha256
 import os
+import re
+import json
+from xml.etree import ElementTree as ET
 from pathlib import Path
 import shutil
 import subprocess
@@ -40,10 +43,17 @@ def sign(folder, tool):
             signed.replace(folder / name)
             print("Verified Authenticode", name)
 
+def project_version():
+    version = ET.parse(ROOT / "Desktop/Desktop.csproj").findtext("./PropertyGroup/Version", "")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Expected a numeric major.minor.patch project version")
+    return version
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sign", action="store_true", help="Require and verify Authenticode signatures")
     args = parser.parse_args()
+    version = project_version()
     os.chdir(ROOT)
     os.umask(0o077)
     if args.sign:
@@ -61,7 +71,7 @@ def main():
         folder = Path(temp) / "PicoManager"
         subprocess.run(["dotnet", "publish", "Desktop", "-c", "Release", "-r", "win-x64",
                         "--self-contained", "true", "-p:DebugType=None", "-p:DebugSymbols=false",
-                        "-warnaserror", "-o", folder], env=env, check=True)
+                        "-p:AppxGeneratePriEnabled=false", "-warnaserror", "-o", folder], env=env, check=True)
         prepare_resources(folder, env)
         if args.sign:
             try:
@@ -75,7 +85,7 @@ def main():
             doc = (ROOT / name).read_text(encoding="utf-8")
             (folder / name).write_text(doc.replace("Desktop/Assets/key.png", "Assets/key.png"), encoding="utf-8")
         suffix = "" if args.sign else "-unsigned"
-        result = Path(temp) / f"PicoManager-1.1.1-win-x64{suffix}.zip"
+        result = Path(temp) / f"PicoManager-{version}-win-x64{suffix}.zip"
         with ZipFile(result, "w", compression=ZIP_DEFLATED) as archive:
             for file in sorted(folder.rglob("*")):
                 if file.is_file():
@@ -83,6 +93,15 @@ def main():
         with ZipFile(result) as archive:
             if archive.testzip() or not archive.read("PicoManager/resources.pri").startswith(b"mrm_pri"):
                 raise RuntimeError("Release archive failed integrity check")
+            libraries = json.loads(archive.read("PicoManager/PicoManager.deps.json"))["libraries"]
+            if f"PicoManager/{version}" not in libraries:
+                raise RuntimeError("Published app version mismatch")
+            for name in (*APPS, "fido2.dll", "cbor.dll", "crypto-56.dll", "zlib1.dll"):
+                if archive.getinfo("PicoManager/" + name).file_size == 0:
+                    raise RuntimeError(f"Empty release binary: {name}")
+            if any(n.lower().endswith((".pfx", ".p12", ".pem", ".key", ".snk", ".keystore", ".jks", ".env"))
+                   for n in archive.namelist()):
+                raise RuntimeError("Unexpected signing material in release archive")
             for name, source in sdk_files():
                 if archive.read("PicoManager/" + name) != source.read_bytes():
                     raise RuntimeError(f"Packaged SDK asset mismatch: {name}")

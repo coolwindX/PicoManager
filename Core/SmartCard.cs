@@ -18,7 +18,7 @@ internal sealed class SmartCard : ICard
     private nint context, card;
     private const uint Exclusive = 1, T1 = 2, Reset = 1;
     private const string Pcsc = "winscard.dll", Cfg = "cfgmgr32.dll";
-    private const string NoReader = "未找到与所选密钥匹配的 CCID 接口。请检查智能卡读卡器驱动和固件的 CCID 设置。";
+    private static string NoReader => Ui.NoReader;
     [StructLayout(LayoutKind.Sequential)]
     private struct Property { public Guid Format; public uint Id; }
     [StructLayout(LayoutKind.Sequential)]
@@ -67,7 +67,7 @@ internal sealed class SmartCard : ICard
         uint size = (uint)buffer.Length;
         if (!device.IsPico || CM_Get_Device_Interface_PropertyW(device.Path, ref property, out var type, buffer, ref size, 0) != 0 ||
             type != 18 || size is < 4 or > 1024)
-            throw new DeviceError("无法核对 HID 设备实例，请重新连接密钥。");
+            throw new DeviceError(Ui.HidMismatch);
         return UsbParent(Encoding.Unicode.GetString(buffer, 0, (int)size).TrimEnd('\0')) ?? throw new DeviceError(NoReader);
     }
 
@@ -94,7 +94,7 @@ internal sealed class SmartCard : ICard
             if (matches.Length != 1) throw new DeviceError(NoReader);
             Check(SCardConnectW(context, matches[0], Exclusive, T1, out card, out var active));
             if (active != T1 || HidParent(device) != parent || ReaderParent(matches[0]) != parent)
-                throw new DeviceError("读卡器已更换或协议不匹配，已停止访问。");
+                throw new DeviceError(Ui.ReaderChanged);
         }
         catch { Dispose(); throw; }
     }
@@ -104,10 +104,10 @@ internal sealed class SmartCard : ICard
         if (code == 0) return;
         throw new DeviceError(code switch
         {
-            0x8010001D or 0x8010001E => "请检查 Windows 智能卡服务（SCardSvr）是否正在运行。",
+            0x8010001D or 0x8010001E => Ui.SmartCardService,
             0x8010002E or 0x8010000C => NoReader,
-            0x8010000B => "读卡器正被占用，请关闭其他管理工具后重试。",
-            _ => $"智能卡连接中断（0x{code:X8}）。请重新连接并检查操作结果，避免重复写入。"
+            0x8010000B => Ui.ReaderBusy,
+            _ => Ui.CardDisconnected(code)
         });
     }
 
@@ -120,7 +120,7 @@ internal sealed class SmartCard : ICard
         try
         {
             Check(SCardTransmit(card, ref pci, command, (uint)command.Length, 0, result, ref count));
-            if (count < 2 || count > result.Length) throw new DeviceError("智能卡响应长度错误。");
+            if (count < 2 || count > result.Length) throw new DeviceError(Ui.CardLength);
             return result[..(int)count];
         }
         finally { CryptographicOperations.ZeroMemory(result); }
@@ -136,12 +136,12 @@ internal sealed class SmartCard : ICard
 
 internal sealed class CardError(ushort status) : DeviceError(status switch
 {
-    0x6982 => "OATH 未解锁或 OTP PIN 错误。请勿反复尝试。",
-    0x6985 => "未检测到按键确认，或设备状态不允许此操作。",
-    0x6984 => "账户已变化或 OATH 密码不正确，请重新读取。",
-    0x6A82 or 0x6D00 => "固件未启用此智能卡应用或命令。",
-    0x6A84 => "密钥存储空间不足。",
-    _ => $"设备返回状态 {status:X4}。若刚执行写入，请先核对设备状态。"
+    0x6982 => Ui.OathLocked,
+    0x6985 => Ui.ConfirmationMissing,
+    0x6984 => Ui.OathChanged,
+    0x6A82 or 0x6D00 => Ui.UnsupportedCommand,
+    0x6A84 => Ui.StorageFull,
+    _ => Ui.CardStatus(status)
 })
 {
     internal ushort Status => status;
@@ -154,7 +154,7 @@ internal static class Apdu
     internal static byte[] Send(this ICard card, byte ins, ReadOnlySpan<byte> data = default,
         byte p1 = 0, byte p2 = 0, byte cla = 0)
     {
-        if (data.Length > 255) throw new DeviceError("命令长度超限。");
+        if (data.Length > 255) throw new DeviceError(Ui.CommandLength);
         var packet = new byte[data.Length == 0 ? 5 : data.Length + 6];
         packet[0] = cla;
         packet[1] = ins;
@@ -171,7 +171,7 @@ internal static class Apdu
                 try
                 {
                     if (response.Length < 2 || output.Length + response.Length > 65538)
-                        throw new DeviceError("智能卡响应无效。");
+                        throw new DeviceError(Ui.CardResponse);
                     ushort sw = BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan()[^2..]);
                     output.Write(response, 0, response.Length - 2);
                     if (sw == 0x9000) return output.ToArray();
@@ -181,7 +181,7 @@ internal static class Apdu
                 }
                 finally { CryptographicOperations.ZeroMemory(response); }
             }
-            throw new DeviceError("智能卡分页过多。");
+            throw new DeviceError(Ui.TooManyPages);
         }
         finally
         {

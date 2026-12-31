@@ -25,7 +25,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
             if (Startup.Minimal)
             {
                 Startup.Log("09 Minimal window without controls resources or HID");
-                window = new Window { Title = "PICO FIDO · WinUI 3 诊断窗口（空白为正常）" };
+                window = new Window { Title = Ui.Diagnostics };
             }
             else
             {

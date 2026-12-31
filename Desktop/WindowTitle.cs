@@ -6,9 +6,11 @@ namespace PicoManager;
 
 public sealed partial class MainWindow
 {
+    private TitleBar? titleBar;
+
     private void AttachWindowContent()
     {
-        var root = new Grid();
+        var root = new Grid { Language = LanguageSettings.Current.Tag };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(nav, 1);
@@ -22,7 +24,7 @@ public sealed partial class MainWindow
                 var bar = new TitleBar
                 {
                     Title = "PICO FIDO",
-                    Subtitle = "凭据管理器",
+                    Subtitle = Ui.Manager,
                     IconSource = new BitmapIconSource
                     {
                         UriSource = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.png")),
@@ -40,6 +42,7 @@ public sealed partial class MainWindow
                 SetTitleBar(bar);
                 root.ActualThemeChanged += (_, _) => MatchCaptionTheme(root.ActualTheme);
                 MatchCaptionTheme(root.ActualTheme);
+                titleBar = bar;
                 Startup.Log("10c WinUI TitleBar attached");
                 return;
             }

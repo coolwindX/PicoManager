@@ -14,17 +14,17 @@ public sealed partial class MainWindow : Window
         OpenPaneLength = 210, ExpandedModeThresholdWidth = 820, CompactModeThresholdWidth = 550,
         PaneTitle = "PICO FIDO", IsPaneOpen = true, AlwaysShowHeader = false
     };
-    private readonly ComboBox selector = new() { PlaceholderText = "未选择设备", MinWidth = 182 };
-    private readonly TextBlock status = Label("正在检测", 13);
+    private readonly ComboBox selector = new() { PlaceholderText = Ui.NoDevice, MinWidth = 182 };
+    private readonly TextBlock status = Label(Ui.Detecting, 13);
     private readonly StackPanel body = Column(18);
     private readonly InfoBar banner = new() { IsClosable = true };
     private readonly ProgressBar progress = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly StackPanel toolbar = Row(8);
     private readonly ScrollViewer scroller = new();
-    private readonly NavigationViewItem keysPage = Page("通行密钥", "\uE8D7");
-    private readonly NavigationViewItem pinPage = Page("安全设置", "\uEA18");
-    private readonly NavigationViewItem infoPage = Page("设备信息", "\uE946");
+    private readonly NavigationViewItem keysPage = Page(Ui.Passkeys, "\uE8D7");
+    private readonly NavigationViewItem pinPage = Page(Ui.Settings, "\uEA18");
+    private readonly NavigationViewItem infoPage = Page(Ui.DeviceInfo, "\uE946");
     private Device[] devices = [];
     private PicoKey? key;
     private Inventory? inventory;
@@ -33,12 +33,12 @@ public sealed partial class MainWindow : Window
     private bool busy, scanning, closed;
     private readonly AutoLock autoLock = new();
     private readonly DispatcherTimer lockTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
-    private readonly Button lockButton;
+    private Button lockButton = null!;
 
     public MainWindow()
     {
         Startup.Log("10a Window and controls created");
-        Title = "PICO FIDO  ·  凭据管理器";
+        Title = Ui.WindowTitle;
         try { SystemBackdrop = new MicaBackdrop(); }
         catch (Exception ex) { Startup.Error("Optional Mica", ex); }
         try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico")); }
@@ -62,11 +62,7 @@ public sealed partial class MainWindow : Window
             if (!busy && index >= 0 && index < devices.Length && devices[index] != key?.Device)
                 await Connect(devices[index]);
         };
-        lockButton = ActionButton("锁定", "\uE72E", () => { Clear(); banner.IsOpen = false; Render(); });
-        lockButton.Visibility = Visibility.Collapsed;
-        toolbar.Children.Add(lockButton);
-        toolbar.Children.Add(selector);
-        toolbar.Children.Add(ActionButton("刷新", "\uE72C", async () => await Scan(true)));
+        BuildToolbar();
         var header = Split(Row(8, Glyph("\uE88E"), status), toolbar);
         var stack = Column(12, header, progress, banner, body);
         stack.Padding = new Thickness(28, 24, 28, 32);
@@ -103,6 +99,16 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private void BuildToolbar()
+    {
+        toolbar.Children.Clear();
+        lockButton = ActionButton(Ui.Lock, "\uE72E", () => { Clear(); banner.IsOpen = false; Render(); });
+        lockButton.Visibility = Visibility.Collapsed;
+        toolbar.Children.Add(lockButton);
+        toolbar.Children.Add(selector);
+        toolbar.Children.Add(ActionButton(Ui.Refresh, "\uE72C", async () => await Scan(true)));
+    }
+
     private void BeginSession()
     {
         autoLock.Begin();
@@ -129,7 +135,7 @@ public sealed partial class MainWindow : Window
         dialog?.Hide();
         Clear();
         Render();
-        Notice("已自动锁定", $"已达到设置的 {LockLabel(autoLock.Seconds)} 时限，请重新解锁。");
+        Notice(Ui.AutoLocked, Ui.LockExpired(LockLabel(autoLock.Seconds)));
         return true;
     }
 
@@ -152,12 +158,12 @@ public sealed partial class MainWindow : Window
     private void Failed(Exception ex)
     {
         while (ex is TypeInitializationException && ex.InnerException != null) ex = ex.InnerException;
-        Notice("操作未完成", ex switch
+        Notice(Ui.Failed, ex switch
         {
             DeviceError => ex.Message,
             DllNotFoundException or BadImageFormatException or EntryPointNotFoundException =>
-                "无法加载 libfido2，请完整解压 x64 发布包，并安装 Microsoft Visual C++ x64 运行库。",
-            _ => "请刷新设备后重试。若刚执行写入，请先核对设备上的实际状态。"
+                Ui.MissingLibrary,
+            _ => Ui.Retry
         }, InfoBarSeverity.Error);
     }
 
@@ -176,7 +182,7 @@ public sealed partial class MainWindow : Window
                 selector.ItemsSource = devices.Select(d => d.Label).ToArray();
                 selector.SelectedIndex = Array.IndexOf(devices, selected);
                 if (force && key is { } current)
-                    await Run("正在刷新设备状态…", async () => { await Task.Run(current.Inspect); });
+                    await Run(Ui.Refreshing, async () => { await Task.Run(current.Inspect); });
                 return;
             }
             dialog?.Hide();
@@ -189,7 +195,7 @@ public sealed partial class MainWindow : Window
         finally { scanning = false; }
     }
 
-    private Task Connect(Device? d) => Run("正在连接安全密钥", async () =>
+    private Task Connect(Device? d) => Run(Ui.Connecting, async () =>
     {
         Clear();
         protection = null;
@@ -246,7 +252,7 @@ public sealed partial class MainWindow : Window
     {
         body.Children.Clear();
         scroller.ChangeView(null, 0, null, true);
-        status.Text = key == null ? "未连接" : "已连接  ·  " + key.Info.Firmware;
+        status.Text = key == null ? Ui.Disconnected : Ui.Connected + key.Info.Firmware;
         status.Foreground = key == null ? Muted : Accent;
         selector.IsEnabled = devices.Length > 1;
         lockButton.Visibility = inventory != null || oath?.Unlocked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -255,13 +261,13 @@ public sealed partial class MainWindow : Window
         else if (key == null)
         {
             bool many = devices.Length > 1;
-            body.Children.Add(Label("凭据管理器", 28, true));
-            body.Children.Add(Hero(many ? "选择一把安全密钥" : "连接 PICO FIDO",
-                many ? "请从上方选择要管理的设备。编号来自本机 USB 路径。" :
-                "请将运行 PICO FIDO 固件的安全密钥插入 USB 接口。连接后会自动识别设备。",
-                ActionButton("重新检测", "\uE72C", async () => await Scan(true), true)));
-            body.Children.Add(Fact("支持的接口", "USB HID   ·   FIDO2   ·   2E8A:10FE", "\uE88E"));
-            body.Children.Add(Fact("本地管理", "PIN 仅用于本次操作，应用不会保存账户列表或导出私钥。", "\uE72E"));
+            body.Children.Add(Label(Ui.Manager, 28, true));
+            body.Children.Add(Hero(many ? Ui.SelectKey : Ui.ConnectPico,
+                many ? Ui.SelectHint :
+                Ui.ConnectHint,
+                ActionButton(Ui.RetryDetection, "\uE72C", async () => await Scan(true), true)));
+            body.Children.Add(Fact(Ui.Interfaces, "USB HID   ·   FIDO2   ·   2E8A:10FE", "\uE88E"));
+            body.Children.Add(Fact(Ui.Local, Ui.Privacy, "\uE72E"));
         }
         else if (ReferenceEquals(nav.SelectedItem, oathPage)) RenderOath();
         else if (ReferenceEquals(nav.SelectedItem, infoPage)) RenderInfo(key);
@@ -270,19 +276,19 @@ public sealed partial class MainWindow : Window
 
     private void RenderKeys(DeviceInfo info)
     {
-        var title = Label("通行密钥", 28, true);
+        var title = Label(Ui.Passkeys, 28, true);
         if (inventory == null)
         {
             body.Children.Add(title);
-            string heading = !info.Management ? "固件未启用凭据管理" : !info.HasPin ? "设置 FIDO PIN" :
-                info.Retries == 0 ? "FIDO PIN 已锁定" : info.MustChange ? "需要更新 PIN" : "验证 PIN 查看凭据";
-            var button = info.CanRead ? ActionButton("解锁凭据", "\uE785", Unlock, true)
-                : ActionButton("安全设置", "\uEA18", () => nav.SelectedItem = pinPage, true);
+            string heading = !info.Management ? Ui.NoManagement : !info.HasPin ? Ui.SetFido :
+                info.Retries == 0 ? Ui.FidoBlocked : info.MustChange ? Ui.UpdatePin : Ui.VerifyPin;
+            var button = info.CanRead ? ActionButton(Ui.UnlockCredentials, "\uE785", Unlock, true)
+                : ActionButton(Ui.Settings, "\uEA18", () => nav.SelectedItem = pinPage, true);
             body.Children.Add(Hero(heading, info.CanRead ?
-                $"查看保存在这把安全密钥上的网站和账户。解锁 {LockLabel(autoLock.Seconds)} 后自动锁定。" :
-                "请前往安全设置查看设备状态，完成设置后再读取通行密钥。", button));
-            body.Children.Add(Fact("FIDO PIN 剩余尝试次数", Attempts(info), "\uE72E"));
-            body.Children.Add(Label("这里只显示可发现凭据。请在对应网站的安全设置中创建新的通行密钥。", 13, muted: true));
+                Ui.PasskeyHint(LockLabel(autoLock.Seconds)) :
+                Ui.FinishSetup, button));
+            body.Children.Add(Fact(Ui.FidoRetries, Attempts(info), "\uE72E"));
+            body.Children.Add(Label(Ui.Discoverable, 13, muted: true));
             return;
         }
 
@@ -296,16 +302,16 @@ public sealed partial class MainWindow : Window
             stats.ColumnDefinitions.Add(new ColumnDefinition());
             stats.Children.Add(card);
         }
-        Stat("通行密钥", data.Keys.Count.ToString());
-        Stat("网站", data.Sites.ToString());
-        Stat("剩余可用", data.Remaining.ToString());
+        Stat(Ui.Passkeys, data.Keys.Count.ToString());
+        Stat(Ui.Sites, data.Sites.ToString());
+        Stat(Ui.Available, data.Remaining.ToString());
         body.Children.Add(stats);
         if (data.Keys.Count == 0)
         {
-            body.Children.Add(Fact("还没有通行密钥", "在网站上添加通行密钥时，选择 USB 安全密钥。", "\uE8D7"));
+            body.Children.Add(Fact(Ui.NoPasskeys, Ui.CreatePasskey, "\uE8D7"));
             return;
         }
-        var search = new TextBox { PlaceholderText = "搜索网站、账户、显示名称或凭据 ID" };
+        var search = new TextBox { PlaceholderText = Ui.SearchPasskeys };
         var rows = Column(6);
         void Filter()
         {
@@ -323,7 +329,7 @@ public sealed partial class MainWindow : Window
                 item.Click += async (_, _) => await Details(k);
                 rows.Children.Add(item);
             }
-            if (rows.Children.Count == 0) rows.Children.Add(Label("没有符合条件的通行密钥。", 14, muted: true));
+            if (rows.Children.Count == 0) rows.Children.Add(Label(Ui.NoMatches, 14, muted: true));
         }
         search.TextChanged += (_, _) => Filter();
         Filter();
@@ -331,23 +337,23 @@ public sealed partial class MainWindow : Window
         body.Children.Add(rows);
     }
 
-    private static string Attempts(DeviceInfo s) => !s.HasPin ? "尚未设置" : s.Retries switch
+    private static string Attempts(DeviceInfo s) => !s.HasPin ? Ui.NotSet : s.Retries switch
     {
-        0 => "0 次，FIDO PIN 已锁定",
-        1 => "仅剩 1 次，再次输错将锁定 PIN",
-        int n => $"{n} 次",
-        _ => "设备未报告"
+        0 => Ui.ZeroLeft,
+        1 => Ui.OneLeft,
+        int n => Ui.Attempts(n),
+        _ => Ui.Unreported
     };
 
     private void RenderInfo(PicoKey k)
     {
-        body.Children.Add(Label("设备信息", 28, true));
-        body.Children.Add(Hero("PICO FIDO", $"固件 {k.Info.Firmware}   ·   USB HID",
-            ActionButton("管理通行密钥", "\uE8D7", () => nav.SelectedItem = keysPage, true)));
-        body.Children.Add(Column(6, Fact("USB 标识", k.Device.Usb, "\uE88E"),
+        body.Children.Add(Label(Ui.DeviceInfo, 28, true));
+        body.Children.Add(Hero("PICO FIDO", Ui.Firmware(k.Info.Firmware),
+            ActionButton(Ui.ManagePasskeys, "\uE8D7", () => nav.SelectedItem = keysPage, true)));
+        body.Children.Add(Column(6, Fact(Ui.UsbId, k.Device.Usb, "\uE88E"),
             Fact("AAGUID", DeviceInfo.Aaguid, "\uE946"),
-            Fact("凭据管理", k.Info.Management ? "支持 CTAP2 Credential Management" : "未启用", "\uEA18")));
+            Fact(Ui.Management, k.Info.Management ? Ui.SupportsCtap : Ui.Disabled, "\uEA18")));
         RenderBoard(k);
-        body.Children.Add(Label("设备编号由当前 USB 路径生成，仅用于区分连接的设备。AAGUID 表示认证器型号，不能证明设备真伪。", 13, muted: true));
+        body.Children.Add(Label(Ui.DeviceHint, 13, muted: true));
     }
 }

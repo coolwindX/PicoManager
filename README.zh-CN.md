@@ -6,7 +6,7 @@
 
 PicoManager 是一款管理 **PICO FIDO** USB 安全密钥上通行密钥和 OATH 账户的 Windows 原生应用。你可以查找保存在密钥上的账户、查看 PIN 剩余尝试次数，或删除不再使用的通行密钥。
 
-应用使用 C#、WinUI 3 和 [libfido2](https://developers.yubico.com/libfido2/) 开发，所有管理操作都在本机完成。当前界面为简体中文。
+应用使用 C#、WinUI 3 和 [libfido2](https://developers.yubico.com/libfido2/) 开发，所有管理操作都在本机完成。界面支持简体中文和英文。
 
 ## 主要功能
 
@@ -14,7 +14,7 @@ PicoManager 是一款管理 **PICO FIDO** USB 安全密钥上通行密钥和 OAT
 | --- | --- |
 | 通行密钥 | 按网站、账户、显示名称或凭据 ID 搜索，查看剩余容量，编辑受支持的名称或删除单条凭据。 |
 | OATH 验证码 | 添加、搜索、重命名和删除 TOTP、HOTP 账户，在设备上生成验证码，管理 OATH 访问密码。 |
-| 安全设置 | 分别管理 FIDO PIN 和 OATH PIN，查看 FIDO PIN 剩余尝试次数，选择自动锁定时间。 |
+| 安全设置 | 分别管理 FIDO PIN 和 OATH PIN，查看 FIDO PIN 剩余尝试次数，选择界面语言和自动锁定时间。 |
 | 设备信息 | 查看固件版本、USB 标识、AAGUID 和 CTAP2 支持情况。通过 CCID 查看存储、LED、USB 接口、启动保护与四个 OTP 槽位。 |
 
 通行密钥列表仅显示所选密钥上的**可发现凭据**。请在相应网站的安全设置中创建新通行密钥。PicoManager 不管理 Windows Hello 或非驻留凭据，也不提供刷写固件或恢复出厂设置功能。
@@ -23,13 +23,13 @@ PicoManager 是一款管理 **PICO FIDO** USB 安全密钥上通行密钥和 OAT
 
 - Windows 10 版本 2004（内部版本 19041）或更高版本，x64 架构。
 - [Windows App Runtime 1.8 x64](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
-- 运行 [Pico FIDO](https://github.com/polhenarejos/pico-fido) 的 USB 安全密钥。PicoManager 1.1.1 针对 RP2350 USB 版固件 v8.4 适配。
+- 运行 [Pico FIDO](https://github.com/polhenarejos/pico-fido) 的 USB 安全密钥。PicoManager 1.2.0 针对 RP2350 USB 版固件 v8.4 适配。
 
 应用同时检查 USB VID:PID `2E8A:10FE` 和 AAGUID `89fb94b7-06c9-3673-9b7e-30526d968145`。自定义标识、处于 BOOTSEL 模式或运行 MicroPython 的开发板可能无法识别。这些标识用于筛选设备型号，无法证明设备真伪。
 
 ## 快速上手
 
-1. 使用 Windows x64 应用压缩包，或[从源码构建](#从源码构建)。GitHub 的 **Code → Download ZIP** 下载的是源码。拿到应用包后，可用 `Get-FileHash .\PicoManager-1.1.1-win-x64-unsigned.zip -Algorithm SHA256` 与发布方提供的校验值比对。
+1. 从 [Releases](https://github.com/coolwindX/PicoManager/releases/latest) 下载 Windows x64 无签名应用压缩包，或[从源码构建](#从源码构建)。GitHub 的 **Code → Download ZIP** 下载的是源码。拿到应用包后，可用 `Get-FileHash .\PicoManager-1.2.0-win-x64-unsigned.zip -Algorithm SHA256` 与发布方提供的校验值比对。
 2. 将应用包**完整解压**到其他用户不可写的新目录，保留所有子目录。包内已包含 .NET 8 和 libfido2。运行 **PicoManager.exe**，直接访问 USB HID 需要管理员权限。GitHub 版默认不签名，Windows 可能显示“未知发布者”。请只运行来源可信的程序。
 3. 插入安全密钥。如果同时连接了多把密钥，请先选中要操作的设备。六位编号来自本机 HID 路径，换用 USB 接口后可能变化。
 4. 新设备请先选择 **安全设置 → FIDO PIN → 设置 PIN**。已有 PIN 时，选择 **通行密钥 → 解锁凭据** 并输入设备 PIN。如果设备要求确认，请短按并松开 BOOT 按钮。
@@ -37,6 +37,10 @@ PicoManager 是一款管理 **PICO FIDO** USB 安全密钥上通行密钥和 OAT
 
 > [!WARNING]
 > **删除前请先验证备用登录方式。** 删除设备上的凭据后，网站可能仍保留注册信息。若写入超时或设备断开，请重新连接并检查实际状态，再决定是否重复操作。
+
+## 界面语言
+
+在 **安全设置 → 界面语言** 中选择 **跟随系统**（默认）、**English** 或 **简体中文**。跟随系统时，应用在启动时读取 Windows 显示语言，中文系统使用简体中文，其他语言默认使用英文。即使未连接密钥也能切换语言，选择后立即生效并保存到 `%LOCALAPPDATA%\PicoManager\language.txt`。切换语言不会重置锁定计时，也不会更改账户名称。
 
 ## OATH 账户
 
@@ -73,6 +77,10 @@ PicoManager 是一款管理 **PICO FIDO** USB 安全密钥上通行密钥和 OAT
 
 应用不会上传或持久化 PIN 和账户列表，也不导出私钥。原生 PIN 缓冲区用完即清零，托管字符串可能保留到垃圾回收时。
 
+## 自动发布
+
+将 `Desktop/Desktop.csproj` 中的版本号更新为新的三段数字版本（如 `1.2.1`）并推送到 `main`，即可触发 [Release Windows x64](https://github.com/coolwindX/PicoManager/actions/workflows/release.yml)。工作流在测试、资源检查和 SHA-256 校验通过后，创建对应的 `v1.2.1` 标签并发布无签名 ZIP 和校验文件。已有标签会跳过。也可以在 Actions 中选择 `main` 手动运行工作流，发布尚未打标签的版本。GitHub 构建无需签名凭据。
+
 ## 从源码构建
 
 在 Windows 上安装 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)、Windows SDK 和 Python 3。使用 PowerShell 执行以下命令。
@@ -92,7 +100,7 @@ Start-Process .\Desktop\bin\Debug\net8.0-windows10.0.19041.0\win-x64\PicoManager
 
 - `dotnet run --project Tests -c Release` 运行托管测试，使用模拟智能卡响应验证 RFC 4226/6238 样例、OATH 身份验证、写入、分页和硬件状态解析。仍需另行验证 Windows CCID 实机通信。Linux 下还会用 `cc` 编译模拟 libfido2 的测试库，无需真机即可验证设备筛选、PIN 错误、断连、容量、改名和删除。
 - 在 Windows 管理员 PowerShell 中运行 `.\Tests\Smoke.ps1 -Exe 'C:\path\to\PicoManager.exe'`，检查 WinUI 标题栏、窗口激活、首页加载与首次设备扫描。此测试要求系统支持自定义标题栏。
-- 在 Linux x64 上打包需安装 .NET 8 SDK、Python 3、C 编译器和支持 MSXML 的 Wine。将 `MAKEPRI_EXE` 设为 Windows SDK x64 版 `makepri.exe` 的绝对路径（已测试 10.0.19041.1）。若启动命令不是 `wine64`，请设置 `WINE64`。运行 `python3 release.py` 即可测试、发布、校验资源并生成 `dist/PicoManager-1.1.1-win-x64-unsigned.zip` 和对应的 `.sha256` 文件。默认无需签名工具或证书。
+- 在 Linux x64 上打包需安装 .NET 8 SDK、Python 3、C 编译器和支持 MSXML 的 Wine。将 `MAKEPRI_EXE` 设为 Windows SDK x64 版 `makepri.exe` 的绝对路径（已测试 10.0.19041.1）。若启动命令不是 `wine64`，请设置 `WINE64`。运行 `python3 release.py` 即可测试、发布、校验资源并生成 `dist/PicoManager-1.2.0-win-x64-unsigned.zip` 和对应的 `.sha256` 文件。默认无需签名工具或证书。
 
 实机验收建议连接两把密钥，核实操作仅影响所选设备。使用测试账户，将 TOTP 与另一款验证器的结果比对，检查按键确认、重命名和重新插入后的持久性，最后只删除测试账户。确认 HOTP 每次手动生成只推进一次，检查添加账户时切换窗口能否保留对话框，并确认手动锁定、到达时限和拔出密钥均会清除两边的会话。不要故意输错 PIN。
 

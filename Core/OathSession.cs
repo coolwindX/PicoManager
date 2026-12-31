@@ -45,7 +45,7 @@ public sealed class OathSession : IDisposable
             foreach (var (tag, value) in Fields(selected))
                 if (!fields.TryAdd(tag, value)) throw Invalid();
             if (fields.GetValueOrDefault(0x79) is not [8, 4, _] || fields.GetValueOrDefault(0x71) is not { Length: 8 } id)
-                throw new DeviceError("未识别为 Pico FIDO v8.4 的 OATH 应用。");
+                throw new DeviceError(Ui.BadApplet);
             salt = id;
             pinReported = fields.ContainsKey(0x82);
             challenge = fields.GetValueOrDefault(0x74, []);
@@ -70,7 +70,7 @@ public sealed class OathSession : IDisposable
         catch { Dispose(); throw; }
     }
 
-    private static DeviceError Invalid() => new("设备返回的 OATH 数据不完整或格式不支持。");
+    private static DeviceError Invalid() => new(Ui.InvalidOath);
 
     private static IEnumerable<(byte Tag, byte[] Value)> Fields(byte[] data)
     {
@@ -87,7 +87,7 @@ public sealed class OathSession : IDisposable
     public void Unlock(string value)
     {
         if (Unlocked || string.IsNullOrEmpty(value) || Utf8.GetByteCount(value) > 127)
-            throw new DeviceError("请检查 OATH 验证信息。");
+            throw new DeviceError(Ui.CheckOath);
         try
         {
             if (Access == OathAccess.Pin)
@@ -125,7 +125,7 @@ public sealed class OathSession : IDisposable
             try
             {
                 if (response is not [0x75, 20, ..] || !CryptographicOperations.FixedTimeEquals(response.AsSpan(2), expected))
-                    throw new DeviceError("设备未通过 OATH 双向验证。");
+                    throw new DeviceError(Ui.MutualAuth);
             }
             finally { CryptographicOperations.ZeroMemory(response); }
         }
@@ -139,16 +139,16 @@ public sealed class OathSession : IDisposable
 
     public static void ValidateNewPassword(string value, string confirm)
     {
-        if (value != confirm) throw new DeviceError("两次输入的密码不一致。");
+        if (value != confirm) throw new DeviceError(Ui.PasswordMismatch);
         if (string.IsNullOrWhiteSpace(value) || value.EnumerateRunes().Count() < MinimumPinLength || value.Any(char.IsControl) ||
             Encoding.UTF8.GetByteCount(value) > 127)
-            throw new DeviceError($"OATH PIN 至少需要 {MinimumPinLength} 个字符，最多 127 个 UTF-8 字节。");
+            throw new DeviceError(Ui.ShortOathPin(MinimumPinLength));
     }
 
     public void SetPassword(string value, string confirm)
     {
         // SET CODE revokes a legacy OTP PIN on this firmware. Do not convert PIN sessions.
-        if (!CanSetPassword) throw new DeviceError("不能更改使用 OTP PIN 的密钥。");
+        if (!CanSetPassword) throw new DeviceError(Ui.CannotChange);
         ValidateNewPassword(value, confirm);
         Check();
         var packet = new byte[51];
@@ -193,11 +193,11 @@ public sealed class OathSession : IDisposable
     private void Check(OathAccount? target = null, string? newName = null)
     {
         if (!Unlocked || (target != null && (!target.Supported || !Accounts.Any(a => ReferenceEquals(a, target)))))
-            throw new DeviceError("账户不可操作或列表已过期。");
+            throw new DeviceError(Ui.StaleAccount);
         var current = List();
-        if (!current.SequenceEqual(Accounts)) throw new DeviceError("设备上的账户已变化，请重新读取。");
+        if (!current.SequenceEqual(Accounts)) throw new DeviceError(Ui.AccountsChanged);
         if (newName != null && current.Any(a => a.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
-            throw new DeviceError("已存在同名账户，已阻止覆盖。");
+            throw new DeviceError(Ui.DuplicateAccount);
     }
 
     private static byte[] Name(string name)
@@ -211,7 +211,7 @@ public sealed class OathSession : IDisposable
     {
         var account = entry.Account;
         Check(newName: account.Name);
-        if (Accounts.Count >= 255) throw new DeviceError("OATH 账户数量已达上限。");
+        if (Accounts.Count >= 255) throw new DeviceError(Ui.OathFull);
         var name = Name(account.Name);
         var packet = new byte[name.Length + 4 + entry.Secret.Length + (account.Touch ? 2 : 0) + (account.Hotp ? 10 : 0)];
         try
@@ -258,7 +258,7 @@ public sealed class OathSession : IDisposable
         if (removed != null) expected.Remove(removed);
         if (added != null) expected.Add(added);
         Accounts = List();
-        if (!expected.SetEquals(Accounts)) throw new DeviceError("写入后的账户列表与预期不符，请重新连接并核对。");
+        if (!expected.SetEquals(Accounts)) throw new DeviceError(Ui.WriteMismatch);
     }
 
     public OathCode Calculate(OathAccount account) => Calculate(account, DateTimeOffset.UtcNow.ToUnixTimeSeconds());

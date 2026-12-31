@@ -1,4 +1,4 @@
-"""Prepare and check PRI files for a Linux-hosted Windows release."""
+"""Prepare and check PRI files for a Windows release."""
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -40,7 +40,9 @@ def prepare_resources(folder: Path, env):
             target.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(folder / name, target)
         shutil.copyfile(ROOT / "Desktop/cross-pri.xml", work / "picopriconfig.xml")
-        command = [env.get("WINE64", "wine64"), env["MAKEPRI_EXE"]]
+        command = [env["MAKEPRI_EXE"]]
+        if os.name != "nt":
+            command.insert(0, env.get("WINE64", "wine64"))
         def makepri(*args):
             run = subprocess.run(command + list(args), cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if run.returncode:

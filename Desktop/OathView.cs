@@ -6,7 +6,7 @@ namespace PicoManager;
 
 public sealed partial class MainWindow
 {
-    private readonly NavigationViewItem oathPage = Page("OATH 验证码", "\uE823");
+    private readonly NavigationViewItem oathPage = Page(Ui.OathCodes, "\uE823");
     private readonly DispatcherTimer countdown = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private OathSession? oath;
     private (OathAccount Account, OathCode Code)? displayed;
@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     private async Task<OathSession?> OpenOathSession()
     {
         if (key is not { } device || busy || closed || LockIfExpired()) return null;
-        await Run("连接 OATH…", async () =>
+        await Run(Ui.ConnectingOath, async () =>
         {
             oath = await Task.Run(() => new OathSession(device.Device));
             protection = oath.Protection;
@@ -37,19 +37,19 @@ public sealed partial class MainWindow
         if (oath is not { } session || !IsCurrentOath(session)) return null;
         if (session.Unlocked) return session;
         bool pin = session.Access == OathAccess.Pin;
-        var input = PinBox(pin ? "独立 OTP PIN" : "OATH PIN（访问密码）");
+        var input = PinBox(pin ? Ui.SeparatePin : Ui.OathPin);
         input.MaxLength = 127;
         try
         {
-            var result = await Ask("解锁 OATH", Column(12, Label(device.Device.Label, 16, true), input,
-                Label(pin ? "请使用独立的 OTP PIN。固件限制尝试次数，请勿输入 FIDO PIN 试错。" :
-                    "请使用此密钥的 OATH 访问密码，应用不会保存密码。", 13, muted: true)), "解锁",
-                validate: () => { if (input.Password.Length == 0) throw new DeviceError("请输入验证信息。"); });
+            var result = await Ask(Ui.UnlockOath, Column(12, Label(device.Device.Label, 16, true), input,
+                Label(pin ? Ui.OtpPrompt :
+                    Ui.OathPrompt, 13, muted: true)), Ui.Unlock,
+                validate: () => { if (input.Password.Length == 0) throw new DeviceError(Ui.EnterSecret); });
             if (!IsCurrentOath(session)) return null;
             if (result != ContentDialogResult.Primary) { CloseOath(); Render(); return null; }
             string secret = input.Password;
             input.Password = "";
-            await Run("验证 OATH…", async () =>
+            await Run(Ui.Verifying, async () =>
             {
                 await Task.Run(() => session.Unlock(secret));
                 BeginSession();
@@ -60,40 +60,40 @@ public sealed partial class MainWindow
     }
 
     private static string Summary(OathAccount account) =>
-        (account.Hotp ? "HOTP" : $"TOTP  ·  {account.Period} 秒") + "  ·  " + account.Algorithm +
-        (account.Touch ? "  ·  按键确认" : "");
+        (account.Hotp ? "HOTP" : Ui.TotpPeriod(account.Period)) + "  ·  " + account.Algorithm +
+        (account.Touch ? Ui.Touch : "");
 
     private void RenderOath()
     {
-        var title = Label("OATH 验证码", 28, true);
+        var title = Label(Ui.OathCodes, 28, true);
         if (oath is not { Unlocked: true } session)
         {
             body.Children.Add(title);
-            body.Children.Add(Hero("在安全密钥上生成验证码",
-                "查看和管理 TOTP 与 HOTP 账户。需要启用 CCID，已设置访问保护的设备还需单独验证。",
-                ActionButton("读取账户", "\uE8D7", async () => await OpenOathSession(), true)));
-            body.Children.Add(Fact("仅在本机显示", $"首次解锁 {LockLabel(autoLock.Seconds)} 后自动锁定。添加账户时可切换窗口复制并粘贴密钥。", "\uE72E"));
-            body.Children.Add(Label("OATH 与 FIDO PIN 相互独立。列表锁定仅关闭本次访问，未设保护的密钥仍可被重新读取。", 13, muted: true));
+            body.Children.Add(Hero(Ui.GenerateOnKey,
+                Ui.CodesHint,
+                ActionButton(Ui.ReadAccounts, "\uE8D7", async () => await OpenOathSession(), true)));
+            body.Children.Add(Fact(Ui.LocalOnly, Ui.OathLockHint(LockLabel(autoLock.Seconds)), "\uE72E"));
+            body.Children.Add(Label(Ui.ProtectionHint, 13, muted: true));
             return;
         }
         var actions = Row(8);
         if (session.CanSetPassword)
-            actions.Children.Add(ActionButton(session.Access == OathAccess.Open ? "设置 OATH PIN" : "更改 OATH PIN",
+            actions.Children.Add(ActionButton(session.Access == OathAccess.Open ? Ui.SetOath : Ui.ChangeOath,
                 "\uE8D7", async () => await ProtectOath(session)));
         body.Children.Add(Split(title, actions));
         if (displayed is { } shown) RenderCode(shown.Account, shown.Code);
         string protection = session.Access switch
         {
-            OathAccess.Password => "访问密码已验证", OathAccess.Pin => "OTP PIN 已验证", _ => "未设置访问保护"
+            OathAccess.Password => Ui.PasswordVerified, OathAccess.Pin => Ui.OtpVerified, _ => Ui.NoProtection
         };
-        body.Children.Add(Split(Column(4, Label($"账户  ·  {session.Accounts.Count}", 18, true),
-            Label(protection, 13, muted: true)), ActionButton("添加账户", "\uE710", () => AddOath(session), true)));
+        body.Children.Add(Split(Column(4, Label(Ui.Accounts(session.Accounts.Count), 18, true),
+            Label(protection, 13, muted: true)), ActionButton(Ui.AddAccount, "\uE710", () => AddOath(session), true)));
         if (session.Accounts.Count == 0)
         {
-            body.Children.Add(Fact("还没有 OATH 账户", "从网站的两步验证设置中获取 Base32 密钥或 otpauth 链接。", "\uE823"));
+            body.Children.Add(Fact(Ui.NoAccounts, Ui.SetupHint, "\uE823"));
             return;
         }
-        var filter = new TextBox { PlaceholderText = "搜索发行方或账户" };
+        var filter = new TextBox { PlaceholderText = Ui.SearchOath };
         var rows = Column(8);
         void Filter()
         {
@@ -102,16 +102,16 @@ public sealed partial class MainWindow
                 .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase))
             {
                 var details = Column(4, Label(account.Name, 16, true),
-                    Label(account.Supported ? Summary(account) : "含附加数据或格式不受支持，仅供查看", 13, muted: true));
-                var generate = ActionButton(account.Hotp ? "生成下一码" : "生成验证码", "\uE823", () => Generate(session, account));
+                    Label(account.Supported ? Summary(account) : Ui.ReadOnly, 13, muted: true));
+                var generate = ActionButton(account.Hotp ? Ui.NextCode : Ui.Generate, "\uE823", () => Generate(session, account));
                 var edit = new Button { Content = Glyph("\uE712") };
-                ToolTipService.SetToolTip(edit, "重命名或删除");
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(edit, "管理账户");
+                ToolTipService.SetToolTip(edit, Ui.RenameOrDelete);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(edit, Ui.ManageAccount);
                 edit.Click += (_, _) => EditOath(session, account);
                 generate.IsEnabled = edit.IsEnabled = account.Supported;
                 rows.Children.Add(Card(Split(details, Row(6, generate, edit))));
             }
-            if (rows.Children.Count == 0) rows.Children.Add(Label("没有符合条件的账户。", muted: true));
+            if (rows.Children.Count == 0) rows.Children.Add(Label(Ui.NoAccountMatches, muted: true));
         }
         filter.TextChanged += (_, _) => Filter();
         Filter();
@@ -122,11 +122,11 @@ public sealed partial class MainWindow
     private async void Generate(OathSession session, OathAccount account)
     {
         if (!IsCurrentOath(session)) return;
-        if (account.Hotp && await Ask("生成下一条 HOTP？", Column(10, Label(account.Name, 17, true),
-            Label("每次生成都会推进密钥的计数器。请只在网站需要时生成，连续生成可能导致不同步。")),
-            "生成一次", destructive: true) != ContentDialogResult.Primary) return;
+        if (account.Hotp && await Ask(Ui.GenerateNext, Column(10, Label(account.Name, 17, true),
+            Label(Ui.CounterWarning)),
+            Ui.GenerateOnce, destructive: true) != ContentDialogResult.Primary) return;
         if (!IsCurrentOath(session)) return;
-        await Run(account.Touch ? "请短按 BOOT 确认…" : "正在生成验证码…", async () =>
+        await Run(account.Touch ? Ui.PressBoot : Ui.Generating, async () =>
         {
             var result = await Task.Run(() => session.Calculate(account));
             if (!autoLock.Expired) displayed = (account, result);
@@ -140,7 +140,7 @@ public sealed partial class MainWindow
         var digits = Label(code.Value, 36, true);
         digits.CharacterSpacing = 100;
         digits.Foreground = Accent;
-        var copy = ActionButton("复制", "\uE8C8", () =>
+        var copy = ActionButton(Ui.Copy, "\uE8C8", () =>
         {
             if (displayed?.Code != code || autoLock.Expired ||
                 code.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return;
@@ -151,16 +151,16 @@ public sealed partial class MainWindow
                 if (Clipboard.SetContentWithOptions(content, new ClipboardContentOptions
                     { IsAllowedInHistory = false, IsRoamable = false }))
                 {
-                    Notice("已复制验证码", "剪贴板内容可被其他本机程序读取。使用后请清空剪贴板。");
+                    Notice(Ui.Copied, Ui.ClipboardHint);
                     return;
                 }
             }
             catch (Exception) { }
-            Notice("无法访问剪贴板", "请手动输入验证码。", InfoBarSeverity.Warning);
+            Notice(Ui.ClipboardFailed, Ui.TypeCode, InfoBarSeverity.Warning);
         });
-        var description = Label("已推进 HOTP 计数器", 13, muted: true);
+        var description = Label(Ui.Advanced, 13, muted: true);
         var bar = new ProgressBar { Maximum = Math.Max(1, account.Period), Visibility = account.Hotp ? Visibility.Collapsed : Visibility.Visible };
-        var hide = ActionButton("隐藏", "\uE711", () => { ClearCode(); Render(); });
+        var hide = ActionButton(Ui.Hide, "\uE711", () => { ClearCode(); Render(); });
         body.Children.Add(Card(Column(8, Split(Label(account.Name, 16, true), hide), Split(digits, copy), bar, description)));
         if (code.ExpiresAt is not long until) return;
         void Update()
@@ -170,11 +170,11 @@ public sealed partial class MainWindow
             if (left <= 0 || left > account.Period)
             {
                 copy.IsEnabled = false;
-                digits.Text = "已过期";
-                description.Text = "请重新生成验证码。";
+                digits.Text = Ui.Expired;
+                description.Text = Ui.Regenerate;
                 ClearCode();
             }
-            else description.Text = $"剩余 {left} 秒";
+            else description.Text = Ui.TimeLeft(left);
         }
         tick = (_, _) => Update();
         countdown.Tick += tick;
