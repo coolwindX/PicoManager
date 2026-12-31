@@ -31,7 +31,7 @@ internal static class Startup
         }
         catch (Exception) { /* Diagnostics must never prevent startup. */ }
 
-        Log($"01 PicoManager 1.0.2 PID={Environment.ProcessId} SDK bootstrap returned; minimal={Minimal}");
+        Log($"01 PicoManager 1.1.0 PID={Environment.ProcessId} SDK bootstrap returned; minimal={Minimal}");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Error("CLR", e.ExceptionObject as Exception);
         if (Diagnose)
         {

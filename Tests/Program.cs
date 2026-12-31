@@ -77,4 +77,5 @@ if (OperatingSystem.IsLinux())
     fixture(6);
     Reject(() => key.Read("1234"), "PIN");
 }
+OathTests.Run(Expect, Reject);
 Console.WriteLine($"{passed} checks passed");

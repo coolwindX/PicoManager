@@ -75,7 +75,7 @@ def main():
             doc = (ROOT / name).read_text(encoding="utf-8")
             (folder / name).write_text(doc.replace("Desktop/Assets/key.png", "Assets/key.png"), encoding="utf-8")
         suffix = "" if args.sign else "-unsigned"
-        result = Path(temp) / f"PicoManager-1.0.2-win-x64{suffix}.zip"
+        result = Path(temp) / f"PicoManager-1.1.0-win-x64{suffix}.zip"
         with ZipFile(result, "w", compression=ZIP_DEFLATED) as archive:
             for file in sorted(folder.rglob("*")):
                 if file.is_file():

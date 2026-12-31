@@ -43,10 +43,17 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Startup.Error("Optional icon", ex); }
         AppWindow.Resize(new SizeInt32(1060, 780));
         nav.MenuItems.Add(keysPage);
+        nav.MenuItems.Add(oathPage);
         nav.MenuItems.Add(pinPage);
         nav.MenuItems.Add(infoPage);
         nav.SelectedItem = keysPage;
-        nav.SelectionChanged += (_, _) => { banner.IsOpen = false; Render(); };
+        nav.SelectionChanged += (_, _) =>
+        {
+            if (busy) return;
+            Clear();
+            banner.IsOpen = false;
+            Render();
+        };
         selector.SelectionChanged += async (_, _) =>
         {
             int index = selector.SelectedIndex;
@@ -74,7 +81,7 @@ public sealed partial class MainWindow : Window
         AttachWindowContent();
         timer.Tick += async (_, _) =>
         {
-            if (inventory != null && DateTime.UtcNow >= expires && !busy)
+            if ((inventory != null || oath != null) && DateTime.UtcNow >= expires && !busy)
             {
                 dialog?.Hide();
                 Clear();
@@ -90,7 +97,8 @@ public sealed partial class MainWindow : Window
             {
                 dialog?.Hide();
                 reading?.Cancel();
-                if (inventory != null && !busy) { Clear(); Render(); }
+                if (busy) lockAfterOperation = true;
+                else if (inventory != null || oath != null) { Clear(); Render(); }
             }
         };
         Closed += (_, _) =>
@@ -98,12 +106,16 @@ public sealed partial class MainWindow : Window
             closed = true;
             timer.Stop();
             reading?.Cancel();
-            if (!busy) key?.Dispose();
+            if (!busy) { Clear(); key?.Dispose(); }
         };
     }
 
     private void Clear()
     {
+        ClearCode();
+        board = null;
+        oath?.Dispose();
+        oath = null;
         inventory = null;
         key?.Lock();
     }
@@ -168,6 +180,8 @@ public sealed partial class MainWindow : Window
     {
         if (busy || closed) return;
         busy = true;
+        lockAfterOperation = false;
+        ClearCode();
         banner.IsOpen = false;
         nav.IsEnabled = false;
         progress.Visibility = Visibility.Visible;
@@ -189,10 +203,10 @@ public sealed partial class MainWindow : Window
         finally
         {
             busy = false;
-            if (closed) key?.Dispose();
+            if (closed) { Clear(); key?.Dispose(); }
             else
             {
-                if (!active) Clear();
+                if (!active || lockAfterOperation) Clear();
                 nav.IsEnabled = true;
                 progress.Visibility = Visibility.Collapsed;
                 Render();
@@ -207,7 +221,7 @@ public sealed partial class MainWindow : Window
         status.Text = key == null ? "未连接" : "已连接  ·  " + key.Info.Firmware;
         status.Foreground = key == null ? Muted : Accent;
         selector.IsEnabled = devices.Length > 1;
-        pinPage.IsEnabled = infoPage.IsEnabled = key != null;
+        oathPage.IsEnabled = pinPage.IsEnabled = infoPage.IsEnabled = key != null;
         if (key == null)
         {
             bool many = devices.Length > 1;
@@ -219,6 +233,7 @@ public sealed partial class MainWindow : Window
             body.Children.Add(Fact("支持的接口", "USB HID   ·   FIDO2   ·   2E8A:10FE", "\uE88E"));
             body.Children.Add(Fact("本地管理", "PIN 仅用于本次操作，应用不会保存账户列表或导出私钥。", "\uE72E"));
         }
+        else if (ReferenceEquals(nav.SelectedItem, oathPage)) RenderOath();
         else if (ReferenceEquals(nav.SelectedItem, pinPage)) RenderSecurity(key.Info);
         else if (ReferenceEquals(nav.SelectedItem, infoPage)) RenderInfo(key);
         else RenderKeys(key.Info);
@@ -316,6 +331,7 @@ public sealed partial class MainWindow : Window
         body.Children.Add(Column(6, Fact("USB 标识", k.Device.Usb, "\uE88E"),
             Fact("AAGUID", DeviceInfo.Aaguid, "\uE946"),
             Fact("凭据管理", k.Info.Management ? "支持 CTAP2 Credential Management" : "未启用", "\uEA18")));
+        RenderBoard(k);
         body.Children.Add(Label("设备编号由当前 USB 路径生成，仅用于区分连接的设备。AAGUID 表示认证器型号，不能证明设备真伪。", 13, muted: true));
     }
 }
