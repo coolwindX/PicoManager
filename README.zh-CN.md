@@ -1,0 +1,83 @@
+# PicoManager
+
+[English](README.md) · **简体中文**
+
+<img align="right" src="Desktop/Assets/key.png" width="200" alt="PICO FIDO USB 安全密钥插图">
+
+PicoManager 是一款管理 **PICO FIDO** USB 安全密钥的 Windows 原生应用。你可以查找保存在密钥上的账户、查看 PIN 剩余尝试次数，或删除不再使用的通行密钥。
+
+应用使用 C#、WinUI 3 和 [libfido2](https://developers.yubico.com/libfido2/) 开发，所有管理操作都在本机完成。当前界面为简体中文。
+
+## 主要功能
+
+| 页面 | 可用操作 |
+| --- | --- |
+| 通行密钥 | 按网站、账户、显示名称或凭据 ID 搜索，查看剩余容量，编辑受支持的名称或删除单条凭据。 |
+| 安全设置 | 设置或更改设备 PIN，查看最短长度。无需输入 PIN 即可查看剩余尝试次数。 |
+| 设备信息 | 查看固件版本、USB 标识、AAGUID 和 CTAP2 凭据管理支持状态。 |
+
+列表仅显示所选密钥上的**可发现凭据**。请在相应网站的安全设置中创建新通行密钥。PicoManager 不管理 Windows Hello 或非驻留凭据，也不提供刷写固件或恢复出厂设置功能。
+
+## 运行要求
+
+- Windows 10 版本 2004（内部版本 19041）或更高版本，x64 架构。
+- [Windows App Runtime 1.8 x64](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+- 运行 [Pico FIDO](https://github.com/polhenarejos/pico-fido) 的 USB 安全密钥。PicoManager 1.0.2 针对 RP2350 USB 版固件 v8.4 适配。
+
+应用同时检查 USB VID:PID `2E8A:10FE` 和 AAGUID `89fb94b7-06c9-3673-9b7e-30526d968145`。自定义标识、处于 BOOTSEL 模式或运行 MicroPython 的开发板可能无法识别。这些标识用于筛选设备型号，无法证明设备真伪。
+
+## 快速上手
+
+1. 使用 Windows x64 应用压缩包，或[从源码构建](#从源码构建)。GitHub 的 **Code → Download ZIP** 下载的是源码。拿到应用包后，可用 `Get-FileHash .\PicoManager-1.0.2-win-x64-unsigned.zip -Algorithm SHA256` 与发布方提供的校验值比对。
+2. 将应用包**完整解压**到其他用户不可写的新目录，保留所有子目录。包内已包含 .NET 8 和 libfido2。运行 **PicoManager.exe**，直接访问 USB HID 需要管理员权限。GitHub 版默认不签名，Windows 可能显示“未知发布者”。请只运行来源可信的程序。
+3. 插入安全密钥。如果同时连接了多把密钥，请先选中要操作的设备。六位编号来自本机 HID 路径，换用 USB 接口后可能变化。
+4. 新设备请先选择 **安全设置 → 设置 PIN**。已有 PIN 时，选择 **通行密钥 → 解锁凭据** 并输入设备 PIN。如果设备要求确认，请短按并松开 BOOT 按钮。
+5. 选择搜索结果查看详情。**编辑名称**只修改密钥上的账户名称和显示名称，保留用户 ID 和凭据 ID，仅适用于 42 字节的 `CRED_PROTO_26_S` 格式。**删除**会永久移除设备上的这条通行密钥。两项操作均需重新输入 PIN，完成后请重新解锁列表核实结果。
+
+> [!WARNING]
+> **删除前请先验证备用登录方式。** 删除设备上的凭据后，网站可能仍保留注册信息。若写入超时或设备断开，请重新连接并检查实际状态，再决定是否重复操作。
+
+## PIN 尝试次数与隐私
+
+计数由**安全密钥本身**保存，所有应用和电脑共用。PicoManager 通过 `fido_dev_get_retry_count` 读取次数，输入错误后不会自动重试。以下规则适用于目标固件 v8.4，其他版本可能不同。
+
+- 默认上限为 **8 次**。在次数耗尽前成功验证 PIN，可将计数恢复至上限。
+- 同一次通电连续输错 3 次会临时锁定。重新插拔可以再试，但不会补回次数。之后再输错一次就可能再次临时锁定。
+- 次数归零后，设备拒绝验证和更改 PIN。锁定本身不会自动清空凭据。恢复使用通常需要重置 FIDO，这会**清除设备上的 FIDO 凭据并使原有注册失效**。请先通过其他方式恢复各个账户的访问权限。
+
+手动锁定、切换窗口、拔出设备或解锁约两分钟后，应用会清空内存中的列表。应用不会上传或持久化 PIN 和账户列表，也不导出私钥。原生 PIN 缓冲区用完即清零，托管字符串可能保留到垃圾回收时。
+
+## 从源码构建
+
+在 Windows 上安装 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)、Windows SDK 和 Python 3。使用 PowerShell 执行以下命令。
+
+```powershell
+git clone https://github.com/coolwindX/PicoManager.git
+cd PicoManager
+python prepare.py
+dotnet run --project Tests -c Release
+dotnet build Desktop -c Debug -r win-x64
+Start-Process .\Desktop\bin\Debug\net8.0-windows10.0.19041.0\win-x64\PicoManager.exe -Verb RunAs
+```
+
+`prepare.py` 会校验 Yubico 官方 libfido2 1.17.0 Windows 压缩包的 SHA-256，再提取四个 x64 DLL 到 `native/`。也可用 Visual Studio 打开 `PicoManager.sln`，将 **Desktop** 设为启动项目。
+
+### 测试与打包
+
+- `dotnet run --project Tests -c Release` 运行托管测试。Linux 下还会用 `cc` 编译模拟 libfido2 的测试库，无需真机即可验证设备筛选、PIN 错误、断连、容量、改名和删除。
+- 在 Windows 管理员 PowerShell 中运行 `.\Tests\Smoke.ps1 -Exe 'C:\path\to\PicoManager.exe'`，检查 WinUI 标题栏、窗口激活、首页加载与首次设备扫描。此测试要求系统支持自定义标题栏。
+- 在 Linux x64 上打包需安装 .NET 8 SDK、Python 3、C 编译器和支持 MSXML 的 Wine。将 `MAKEPRI_EXE` 设为 Windows SDK x64 版 `makepri.exe` 的绝对路径（已测试 10.0.19041.1）。若启动命令不是 `wine64`，请设置 `WINE64`。运行 `python3 release.py` 即可测试、发布、校验资源并生成 `dist/PicoManager-1.0.2-win-x64-unsigned.zip` 和对应的 `.sha256` 文件。默认无需签名工具或证书。
+
+## 常见问题
+
+- **找不到设备** — 核对 USB 标识、固件和管理员权限，关闭其他占用密钥的软件，重新插拔后点击**刷新**。单次原生调用可能需要约 30 秒。
+- **启动闪退** — 解压到全新目录，运行应用包中的 **Diagnose.cmd**。下次启动会覆盖 `%LOCALAPPDATA%\PicoManager\startup.log`，请及时保存。若 UAC 使用其他管理员账户，请到该账户的用户目录查找。没有日志时，检查 Windows 应用程序事件日志。
+- **单独检查窗口启动** — 在应用目录中运行 `Start-Process .\PicoManager.exe -ArgumentList '--minimal' -Verb RunAs`。正常情况下会出现空白窗口，此模式会跳过控件资源、主界面和 USB 访问。
+
+## 参与贡献
+
+欢迎[提交 Issue](https://github.com/coolwindX/PicoManager/issues)，请附 Windows 内部版本、固件版本和复现步骤。提交前请从报告和截图中移除 PIN、凭据 ID 和账户信息。提交拉取请求前请运行测试，并说明使用备用密钥和测试账户完成了哪些实机验证。
+
+## 许可证与致谢
+
+PicoManager 采用 [GNU GPL v3](LICENSE) 许可证。第三方许可见 [Notices](Notices/)。本项目独立开发，功能设计参考 [PicoKey App](https://www.picokeys.com/picokeyapp/) 和 [FIDO CTAP 规范](https://fidoalliance.org/specifications/)。
