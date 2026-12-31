@@ -1,0 +1,110 @@
+name: Release Windows x64
+
+on:
+  push:
+    branches: [main]
+    paths: [Desktop/Desktop.csproj]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows-x64
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check project version
+        id: version
+        shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $version = python -c "from release import project_version; print(project_version())"
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid project version' }
+          if ($env:BEFORE -and $env:BEFORE -notmatch '^0+$') {
+            $old = git show "${env:BEFORE}:Desktop/Desktop.csproj"
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot read previous project version' }
+            if (([xml]($old -join "`n")).Project.PropertyGroup.Version -eq $version) {
+              Write-Host 'No version change'
+              exit 0
+            }
+          }
+          if (git tag --list "v$version") {
+            Write-Host "Tag v$version already exists. No files will be replaced."
+            exit 0
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-dotnet@v5
+        if: steps.version.outputs.version != ''
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Test, publish and verify unsigned ZIP
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to select .NET 8' }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $env:MAKEPRI_EXE = (Get-ChildItem "$sdk\10.*\x64\makepri.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          if (!$env:MAKEPRI_EXE) { throw 'No x64 Windows SDK MakePri found' }
+          python release.py
+          if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+          $file = "PicoManager-$env:VERSION-win-x64-unsigned.zip"
+          $hash = (Get-FileHash "dist/$file" -Algorithm SHA256).Hash
+          if ((Get-Content "dist/$file.sha256" -Raw).Trim() -ne "$hash  $file") {
+            throw 'Checksum mismatch'
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.version != ''
+        with:
+          name: windows-x64
+          path: |
+            dist/*-unsigned.zip
+            dist/*-unsigned.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  release:
+    needs: build
+    if: needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows-x64
+      - name: Verify and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file="PicoManager-$VERSION-win-x64-unsigned.zip"
+          sha256sum --check "$file.sha256"
+          gh release create "v$VERSION" "$file" "$file.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "PicoManager $VERSION" --generate-notes \
+            --notes "Windows x64 · Unsigned. Extract the entire ZIP and run PicoManager.exe. Verify the ZIP with the attached SHA-256 checksum."
