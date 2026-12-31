@@ -12,7 +12,10 @@ public sealed partial class MainWindow
         {
             await Run("读取设备状态…", async () => board = await Task.Run(() => BoardInfo.Read(device.Device)));
         });
+        read.IsEnabled = oath == null;
         body.Children.Add(Split(Label("硬件与存储", 20, true), read));
+        if (oath != null)
+            body.Children.Add(Label("OATH 会话正在使用智能卡接口。请先点击上方的“锁定”再读取硬件状态。", 13, muted: true));
         if (board is not { } info)
         {
             body.Children.Add(Label("通过智能卡接口读取存储用量、启动保护和 OTP 槽位的状态。", 14, muted: true));

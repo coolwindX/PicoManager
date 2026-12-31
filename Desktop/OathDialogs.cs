@@ -16,17 +16,17 @@ public sealed partial class MainWindow
             throw new DeviceError("该名称已存在，请使用其他名称。");
     }
 
-    private async void ProtectOath(OathSession session)
+    private async Task ProtectOath(OathSession session)
     {
         if (!IsCurrentOath(session) || !session.CanSetPassword) return;
-        var password = PinBox("新 OATH 访问密码");
-        var confirmation = PinBox("确认密码");
+        var password = PinBox("新 OATH PIN（访问密码）");
+        var confirmation = PinBox("确认 OATH PIN");
         password.MaxLength = confirmation.MaxLength = 127;
         try
         {
-            var result = await Ask("设置 OATH 访问密码", Column(10,
+            var result = await Ask(session.Access == OathAccess.Open ? "设置 OATH PIN" : "更改 OATH PIN", Column(10,
                 Label(key!.Device.Label, 16, true), password, confirmation,
-                Label("至少 8 个字符。密码适用于这把密钥的所有 OATH 账户，与 FIDO PIN 无关。请先备份恢复码，忘记密码可能导致所有验证码无法使用。", 13),
+                Label($"至少 {OathSession.MinimumPinLength} 个字符，可使用 6 位数字。密码适用于这把密钥的所有 OATH 账户，与 FIDO PIN 无关。请先备份恢复码，忘记密码可能导致所有验证码无法使用。", 13),
                 Label("v8.4 写入访问密码会撤销已有的 OTP PIN。如果曾设置独立 OTP PIN，请取消。", 13, true)),
                 "保存并锁定", destructive: true, validate: () =>
                     OathSession.ValidateNewPassword(password.Password, confirmation.Password));
@@ -37,7 +37,8 @@ public sealed partial class MainWindow
             await Run("正在保存 OATH 密码…", async () =>
             {
                 await Task.Run(() => session.SetPassword(next, repeat));
-                Clear();
+                CloseOath();
+                protection = OathAccess.Password;
                 Notice("OATH 已锁定", "请重新读取账户并用新密码验证。", InfoBarSeverity.Success);
             });
         }

@@ -30,8 +30,10 @@ public sealed partial class MainWindow : Window
     private Inventory? inventory;
     private ContentDialog? dialog;
     private CancellationTokenSource? reading;
-    private bool busy, scanning, closed, active = true;
-    private DateTime expires;
+    private bool busy, scanning, closed;
+    private readonly AutoLock autoLock = new();
+    private readonly DispatcherTimer lockTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly Button lockButton;
 
     public MainWindow()
     {
@@ -47,12 +49,12 @@ public sealed partial class MainWindow : Window
         nav.MenuItems.Add(pinPage);
         nav.MenuItems.Add(infoPage);
         nav.SelectedItem = keysPage;
-        nav.SelectionChanged += (_, _) =>
+        nav.SelectionChanged += async (_, _) =>
         {
             if (busy) return;
-            Clear();
             banner.IsOpen = false;
-            Render();
+            if (!LockIfExpired()) Render();
+            if (ReferenceEquals(nav.SelectedItem, pinPage)) await LoadOathStatus();
         };
         selector.SelectionChanged += async (_, _) =>
         {
@@ -60,6 +62,9 @@ public sealed partial class MainWindow : Window
             if (!busy && index >= 0 && index < devices.Length && devices[index] != key?.Device)
                 await Connect(devices[index]);
         };
+        lockButton = ActionButton("锁定", "\uE72E", () => { Clear(); banner.IsOpen = false; Render(); });
+        lockButton.Visibility = Visibility.Collapsed;
+        toolbar.Children.Add(lockButton);
         toolbar.Children.Add(selector);
         toolbar.Children.Add(ActionButton("刷新", "\uE72C", async () => await Scan(true)));
         var header = Split(Row(8, Glyph("\uE88E"), status), toolbar);
@@ -79,44 +84,60 @@ public sealed partial class MainWindow : Window
         nav.ActualThemeChanged += (_, _) => { if (nav.IsLoaded && !busy) Render(); };
         Startup.Log("10b Assigning window content");
         AttachWindowContent();
-        timer.Tick += async (_, _) =>
-        {
-            if ((inventory != null || oath != null) && DateTime.UtcNow >= expires && !busy)
-            {
-                dialog?.Hide();
-                Clear();
-                Render();
-                Notice("已自动锁定", "为保护账户信息，列表仅保留 2 分钟。");
-            }
-            await Scan(false);
-        };
+        timer.Tick += async (_, _) => await Scan(false);
+        lockTimer.Tick += (_, _) => LockIfExpired();
+        // Recheck elapsed time after sleep or suspension. Focus never cancels a dialog.
         Activated += (_, args) =>
         {
-            active = args.WindowActivationState != WindowActivationState.Deactivated;
-            if (!active)
-            {
-                dialog?.Hide();
-                reading?.Cancel();
-                if (busy) lockAfterOperation = true;
-                else if (inventory != null || oath != null) { Clear(); Render(); }
-            }
+            if (args.WindowActivationState != WindowActivationState.Deactivated) LockIfExpired();
         };
         Closed += (_, _) =>
         {
             closed = true;
             timer.Stop();
+            lockTimer.Stop();
+            countdown.Stop();
+            dialog?.Hide();
             reading?.Cancel();
             if (!busy) { Clear(); key?.Dispose(); }
         };
     }
 
-    private void Clear()
+    private void BeginSession()
+    {
+        autoLock.Begin();
+        if (!closed) lockTimer.Start();
+    }
+
+    private void CloseOath()
     {
         ClearCode();
-        board = null;
         oath?.Dispose();
         oath = null;
+        if (inventory == null) EndSession();
+    }
+
+    private void EndSession()
+    {
+        autoLock.End();
+        lockTimer.Stop();
+    }
+
+    private bool LockIfExpired()
+    {
+        if (closed || busy || !autoLock.Expired) return false;
+        dialog?.Hide();
+        Clear();
+        Render();
+        Notice("已自动锁定", $"已达到设置的 {LockLabel(autoLock.Seconds)} 时限，请重新解锁。");
+        return true;
+    }
+
+    private void Clear()
+    {
         inventory = null;
+        CloseOath();
+        board = null;
         key?.Lock();
     }
 
@@ -142,7 +163,7 @@ public sealed partial class MainWindow : Window
 
     private async Task Scan(bool force)
     {
-        if (busy || scanning || closed || (!active && !force)) return;
+        if (busy || scanning || closed) return;
         scanning = true;
         try
         {
@@ -150,10 +171,12 @@ public sealed partial class MainWindow : Window
             if (closed || busy || (!force && devices.SequenceEqual(found))) return;
             devices = found;
             var selected = devices.FirstOrDefault(d => d == key?.Device);
-            if (!force && selected != null)
+            if (selected != null && (!force || inventory != null || oath != null))
             {
                 selector.ItemsSource = devices.Select(d => d.Label).ToArray();
                 selector.SelectedIndex = Array.IndexOf(devices, selected);
+                if (force && key is { } current)
+                    await Run("正在刷新设备状态…", async () => { await Task.Run(current.Inspect); });
                 return;
             }
             dialog?.Hide();
@@ -169,18 +192,23 @@ public sealed partial class MainWindow : Window
     private Task Connect(Device? d) => Run("正在连接安全密钥", async () =>
     {
         Clear();
+        protection = null;
+        protectionError = null;
         key?.Dispose();
         key = null;
         selector.ItemsSource = devices.Select(d => d.Label).ToArray();
         selector.SelectedIndex = d == null ? -1 : Array.IndexOf(devices, d);
-        if (d != null) key = await Task.Run(() => new PicoKey(d));
+        if (d != null)
+        {
+            key = await Task.Run(() => new PicoKey(d));
+            if (ReferenceEquals(nav.SelectedItem, pinPage)) await ProbeOath(d);
+        }
     });
 
     private async Task Run(string message, Func<Task> job)
     {
         if (busy || closed) return;
         busy = true;
-        lockAfterOperation = false;
         ClearCode();
         banner.IsOpen = false;
         nav.IsEnabled = false;
@@ -206,10 +234,10 @@ public sealed partial class MainWindow : Window
             if (closed) { Clear(); key?.Dispose(); }
             else
             {
-                if (!active || lockAfterOperation) Clear();
                 nav.IsEnabled = true;
                 progress.Visibility = Visibility.Collapsed;
-                Render();
+                if (inventory == null && oath == null) EndSession();
+                if (!LockIfExpired()) Render();
             }
         }
     }
@@ -221,8 +249,10 @@ public sealed partial class MainWindow : Window
         status.Text = key == null ? "未连接" : "已连接  ·  " + key.Info.Firmware;
         status.Foreground = key == null ? Muted : Accent;
         selector.IsEnabled = devices.Length > 1;
-        oathPage.IsEnabled = pinPage.IsEnabled = infoPage.IsEnabled = key != null;
-        if (key == null)
+        lockButton.Visibility = inventory != null || oath?.Unlocked == true ? Visibility.Visible : Visibility.Collapsed;
+        oathPage.IsEnabled = infoPage.IsEnabled = key != null;
+        if (ReferenceEquals(nav.SelectedItem, pinPage)) RenderSecurity(key?.Info);
+        else if (key == null)
         {
             bool many = devices.Length > 1;
             body.Children.Add(Label("凭据管理器", 28, true));
@@ -234,7 +264,6 @@ public sealed partial class MainWindow : Window
             body.Children.Add(Fact("本地管理", "PIN 仅用于本次操作，应用不会保存账户列表或导出私钥。", "\uE72E"));
         }
         else if (ReferenceEquals(nav.SelectedItem, oathPage)) RenderOath();
-        else if (ReferenceEquals(nav.SelectedItem, pinPage)) RenderSecurity(key.Info);
         else if (ReferenceEquals(nav.SelectedItem, infoPage)) RenderInfo(key);
         else RenderKeys(key.Info);
     }
@@ -245,20 +274,20 @@ public sealed partial class MainWindow : Window
         if (inventory == null)
         {
             body.Children.Add(title);
-            string heading = !info.Management ? "固件未启用凭据管理" : !info.HasPin ? "设置设备 PIN" :
-                info.Retries == 0 ? "设备 PIN 已锁定" : info.MustChange ? "需要更新 PIN" : "验证 PIN 查看凭据";
+            string heading = !info.Management ? "固件未启用凭据管理" : !info.HasPin ? "设置 FIDO PIN" :
+                info.Retries == 0 ? "FIDO PIN 已锁定" : info.MustChange ? "需要更新 PIN" : "验证 PIN 查看凭据";
             var button = info.CanRead ? ActionButton("解锁凭据", "\uE785", Unlock, true)
                 : ActionButton("安全设置", "\uEA18", () => nav.SelectedItem = pinPage, true);
             body.Children.Add(Hero(heading, info.CanRead ?
-                "查看保存在这把安全密钥上的网站和账户。切换到其他窗口或两分钟后，列表会自动锁定。" :
+                $"查看保存在这把安全密钥上的网站和账户。解锁 {LockLabel(autoLock.Seconds)} 后自动锁定。" :
                 "请前往安全设置查看设备状态，完成设置后再读取通行密钥。", button));
-            body.Children.Add(Fact("设备 PIN 剩余尝试次数", Attempts(info), "\uE72E"));
+            body.Children.Add(Fact("FIDO PIN 剩余尝试次数", Attempts(info), "\uE72E"));
             body.Children.Add(Label("这里只显示可发现凭据。请在对应网站的安全设置中创建新的通行密钥。", 13, muted: true));
             return;
         }
 
         var data = inventory;
-        body.Children.Add(Split(title, ActionButton("锁定", "\uE72E", () => { Clear(); Render(); })));
+        body.Children.Add(title);
         var stats = new Grid { ColumnSpacing = 12 };
         void Stat(string name, string value)
         {
@@ -304,24 +333,11 @@ public sealed partial class MainWindow : Window
 
     private static string Attempts(DeviceInfo s) => !s.HasPin ? "尚未设置" : s.Retries switch
     {
-        0 => "0 次，设备 PIN 已锁定",
+        0 => "0 次，FIDO PIN 已锁定",
         1 => "仅剩 1 次，再次输错将锁定 PIN",
         int n => $"{n} 次",
         _ => "设备未报告"
     };
-    private void RenderSecurity(DeviceInfo s)
-    {
-        body.Children.Add(Label("安全设置", 28, true));
-        var title = s.HasPin ? "更改 PIN" : "设置 PIN";
-        var button = ActionButton(title, "\uE8D7", EditPin, true);
-        button.IsEnabled = s.Retries != 0;
-        body.Children.Add(Card(Split(Column(6, Label("设备 PIN", 18, true),
-            Label(s.MustChange ? "设备要求更改 PIN" : s.HasPin ? "已设置" : "尚未设置", 14, muted: true)), button)));
-        body.Children.Add(Column(6, Fact("设备 PIN 剩余尝试次数", Attempts(s), "\uE72E"),
-            Fact("最短 PIN 长度", $"{s.Minimum} 个字符", "\uE8D3"),
-            Fact("始终验证用户", s.AlwaysUv ? "已启用" : "未启用", "\uEA18")));
-        body.Children.Add(Label("这把安全密钥在各个应用中共用同一组 PIN 尝试次数。重新插拔不会补回次数。次数用尽后 PIN 将锁定，重置 FIDO 会清除原有凭据。", 14, muted: true));
-    }
 
     private void RenderInfo(PicoKey k)
     {

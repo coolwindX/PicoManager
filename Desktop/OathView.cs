@@ -9,7 +9,6 @@ public sealed partial class MainWindow
     private readonly NavigationViewItem oathPage = Page("OATH 验证码", "\uE823");
     private readonly DispatcherTimer countdown = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private OathSession? oath;
-    private bool lockAfterOperation;
     private (OathAccount Account, OathCode Code)? displayed;
     private EventHandler<object>? tick;
 
@@ -22,36 +21,40 @@ public sealed partial class MainWindow
     }
 
     private bool IsCurrentOath(OathSession session) =>
-        !busy && !closed && active && oath == session && ReferenceEquals(nav.SelectedItem, oathPage) && DateTime.UtcNow < expires;
+        !busy && !closed && oath == session && !autoLock.Expired &&
+        (ReferenceEquals(nav.SelectedItem, oathPage) || ReferenceEquals(nav.SelectedItem, pinPage));
 
-    private async void OpenOath()
+    private async Task<OathSession?> OpenOathSession()
     {
-        if (key is not { } device) return;
+        if (key is not { } device || busy || closed || LockIfExpired()) return null;
         await Run("连接 OATH…", async () =>
         {
-            Clear();
             oath = await Task.Run(() => new OathSession(device.Device));
-            expires = DateTime.UtcNow.AddMinutes(2);
+            protection = oath.Protection;
+            protectionError = null;
+            if (oath.Unlocked) BeginSession();
         });
-        if (oath is not { Unlocked: false } session || !IsCurrentOath(session)) return;
+        if (oath is not { } session || !IsCurrentOath(session)) return null;
+        if (session.Unlocked) return session;
         bool pin = session.Access == OathAccess.Pin;
-        var input = PinBox(pin ? "OTP PIN" : "OATH 访问密码");
+        var input = PinBox(pin ? "独立 OTP PIN" : "OATH PIN（访问密码）");
         input.MaxLength = 127;
         try
         {
             var result = await Ask("解锁 OATH", Column(12, Label(device.Device.Label, 16, true), input,
                 Label(pin ? "请使用独立的 OTP PIN。固件限制尝试次数，请勿输入 FIDO PIN 试错。" :
-                    "使用此密钥的 OATH 访问密码，应用不会保存密码。", 13, muted: true)), "解锁",
+                    "请使用此密钥的 OATH 访问密码，应用不会保存密码。", 13, muted: true)), "解锁",
                 validate: () => { if (input.Password.Length == 0) throw new DeviceError("请输入验证信息。"); });
-            if (!IsCurrentOath(session)) return;
-            if (result != ContentDialogResult.Primary) { Clear(); Render(); return; }
+            if (!IsCurrentOath(session)) return null;
+            if (result != ContentDialogResult.Primary) { CloseOath(); Render(); return null; }
             string secret = input.Password;
             input.Password = "";
             await Run("验证 OATH…", async () =>
             {
                 await Task.Run(() => session.Unlock(secret));
-                expires = DateTime.UtcNow.AddMinutes(2);
+                BeginSession();
             });
+            return IsCurrentOath(session) && session.Unlocked ? session : null;
         }
         finally { input.Password = ""; }
     }
@@ -68,16 +71,15 @@ public sealed partial class MainWindow
             body.Children.Add(title);
             body.Children.Add(Hero("在安全密钥上生成验证码",
                 "查看和管理 TOTP 与 HOTP 账户。需要启用 CCID，已设置访问保护的设备还需单独验证。",
-                ActionButton("读取账户", "\uE8D7", OpenOath, true)));
-            body.Children.Add(Fact("仅在本机显示", "切换窗口、离开页面、断开设备或两分钟后会关闭会话。", "\uE72E"));
+                ActionButton("读取账户", "\uE8D7", async () => await OpenOathSession(), true)));
+            body.Children.Add(Fact("仅在本机显示", $"首次解锁 {LockLabel(autoLock.Seconds)} 后自动锁定。添加账户时可切换窗口复制并粘贴密钥。", "\uE72E"));
             body.Children.Add(Label("OATH 与 FIDO PIN 相互独立。列表锁定仅关闭本次访问，未设保护的密钥仍可被重新读取。", 13, muted: true));
             return;
         }
         var actions = Row(8);
         if (session.CanSetPassword)
-            actions.Children.Add(ActionButton(session.Access == OathAccess.Open ? "设置密码" : "更改密码",
-                "\uE8D7", () => ProtectOath(session)));
-        actions.Children.Add(ActionButton("锁定", "\uE72E", () => { Clear(); Render(); }));
+            actions.Children.Add(ActionButton(session.Access == OathAccess.Open ? "设置 OATH PIN" : "更改 OATH PIN",
+                "\uE8D7", async () => await ProtectOath(session)));
         body.Children.Add(Split(title, actions));
         if (displayed is { } shown) RenderCode(shown.Account, shown.Code);
         string protection = session.Access switch
@@ -127,8 +129,7 @@ public sealed partial class MainWindow
         await Run(account.Touch ? "请短按 BOOT 确认…" : "正在生成验证码…", async () =>
         {
             var result = await Task.Run(() => session.Calculate(account));
-            if (DateTime.UtcNow < expires) displayed = (account, result);
-            else Clear();
+            if (!autoLock.Expired) displayed = (account, result);
         });
     }
 
@@ -141,7 +142,7 @@ public sealed partial class MainWindow
         digits.Foreground = Accent;
         var copy = ActionButton("复制", "\uE8C8", () =>
         {
-            if (displayed?.Code != code || DateTime.UtcNow >= expires ||
+            if (displayed?.Code != code || autoLock.Expired ||
                 code.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return;
             try
             {

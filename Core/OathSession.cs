@@ -17,14 +17,25 @@ public sealed class OathSession : IDisposable
     private readonly ICard card;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly byte[] salt, challenge;
-    private bool pinReported;
+    public const int MinimumPinLength = 6;
+    private readonly bool pinReported;
     public bool CanSetPassword => Unlocked && Access != OathAccess.Pin && !pinReported;
     public OathAccess Access { get; }
+    public OathAccess Protection => pinReported ? OathAccess.Pin : Access;
     public bool Unlocked { get; private set; }
     public IReadOnlyList<OathAccount> Accounts { get; private set; } = [];
     public OathSession(Device device) : this(new SmartCard(device)) { }
 
-    internal OathSession(ICard connection)
+    // A settings probe never submits a PIN or retains an account list.
+    public static OathAccess ReadProtection(Device device) => ReadProtection(new SmartCard(device));
+
+    internal static OathAccess ReadProtection(ICard card)
+    {
+        using var probe = new OathSession(card, statusOnly: true);
+        return probe.Protection;
+    }
+
+    internal OathSession(ICard connection, bool statusOnly = false)
     {
         card = connection;
         try
@@ -44,7 +55,16 @@ public sealed class OathSession : IDisposable
                 Access = OathAccess.Password;
                 return;
             }
-            try { Accounts = List(); Unlocked = true; }
+            try
+            {
+                if (statusOnly)
+                {
+                    // v8.4 can omit the OTP PIN flag from SELECT. LIST then returns
+                    // 6982 if a PIN is required. Discard its bytes without decoding names.
+                    if (!pinReported) CryptographicOperations.ZeroMemory(card.Send(0xA1, [1]));
+                }
+                else { Accounts = List(); Unlocked = true; }
+            }
             catch (CardError e) when (e.Status == 0x6982) { Access = OathAccess.Pin; }
         }
         catch { Dispose(); throw; }
@@ -120,9 +140,9 @@ public sealed class OathSession : IDisposable
     public static void ValidateNewPassword(string value, string confirm)
     {
         if (value != confirm) throw new DeviceError("两次输入的密码不一致。");
-        if (string.IsNullOrWhiteSpace(value) || value.Length < 8 || value.Any(char.IsControl) ||
+        if (string.IsNullOrWhiteSpace(value) || value.EnumerateRunes().Count() < MinimumPinLength || value.Any(char.IsControl) ||
             Encoding.UTF8.GetByteCount(value) > 127)
-            throw new DeviceError("请使用至少 8 个字符，最多 127 个 UTF-8 字节的密码。");
+            throw new DeviceError($"OATH PIN 至少需要 {MinimumPinLength} 个字符，最多 127 个 UTF-8 字节。");
     }
 
     public void SetPassword(string value, string confirm)

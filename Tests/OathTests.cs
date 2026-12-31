@@ -125,6 +125,28 @@ internal static class OathTests
             expect(bad.Closed && bad.Writes == 0);
         }
 
+        // Settings must distinguish all three states without attempting any PIN.
+        foreach (var (selected, list, expected) in new (string, string?, OathAccess)[]
+        {
+            (Version, Totp + "9000", OathAccess.Open),
+            (Version, "6982", OathAccess.Pin),
+            (Version + "820102", null, OathAccess.Pin),
+            (Version + "740800010203040506077B0101", null, OathAccess.Password),
+            (Version + "740800010203040506077B0101820103", null, OathAccess.Pin)
+        })
+        {
+            var probe = new ScriptCard();
+            probe.Step(Select, selected + "9000");
+            if (list != null) probe.Step(List, list);
+            expect(OathSession.ReadProtection(probe) == expected);
+            expect(probe.Closed && probe.Script.Count == 0 && probe.Writes == 0 && probe.Calculations == 0);
+        }
+        var failedProbe = new ScriptCard();
+        failedProbe.Step(Select, Version + "9000");
+        failedProbe.Step(List, "disconnect");
+        reject(() => OathSession.ReadProtection(failedProbe), "断开");
+        expect(failedProbe.Closed);
+
         var pinCard = new ScriptCard();
         pinCard.Step(Select, Version + "9000");
         pinCard.Step(List, "6982");
@@ -138,7 +160,7 @@ internal static class OathTests
         auth.Step(Select, Version + "740800010203040506077B01019000");
         auth.Authenticate = cmd =>
         {
-            var key = Rfc2898DeriveBytes.Pbkdf2("example", "12345678"u8, 1000, HashAlgorithmName.SHA1, 16);
+            var key = Rfc2898DeriveBytes.Pbkdf2("123456", "12345678"u8, 1000, HashAlgorithmName.SHA1, 16);
             expect(cmd.Length == 38 && cmd[5] == 0x75 && cmd[27] == 0x74);
             expect(cmd[7..27].SequenceEqual(HMACSHA1.HashData(key, new byte[]{0,1,2,3,4,5,6,7})));
             return [0x75,20,..HMACSHA1.HashData(key,cmd.AsSpan(29,8)),0x90,0];
@@ -146,7 +168,7 @@ internal static class OathTests
         auth.Step(List, Totp + "9000");
         using var protectedSession = new OathSession(auth);
         expect(!protectedSession.Unlocked && protectedSession.Access == OathAccess.Password);
-        protectedSession.Unlock("example");
+        protectedSession.Unlock("123456");
         expect(protectedSession.Unlocked && protectedSession.Accounts.Count == 1);
 
         var legacy = new ScriptCard();
@@ -159,16 +181,22 @@ internal static class OathTests
         expect(verified.Unlocked && !verified.CanSetPassword);
         reject(() => verified.SetPassword("password", "password"), "OTP PIN");
         reject(() => OathSession.ValidateNewPassword("example1", "example2"), "不一致");
-        reject(() => OathSession.ValidateNewPassword("example", "example"), "8");
+        reject(() => OathSession.ValidateNewPassword("12345", "12345"), "6");
+        reject(() => OathSession.ValidateNewPassword("🔑1234", "🔑1234"), "6");
+        reject(() => OathSession.ValidateNewPassword("      ", "      "), "6");
+        reject(() => OathSession.ValidateNewPassword(new string('测', 43), new string('测', 43)), "127");
+        OathSession.ValidateNewPassword("🔑12345", "🔑12345");
+        OathSession.ValidateNewPassword("012345", "012345");
+        expect(OathSession.MinimumPinLength == 6);
         auth.Step(List, Totp + "9000");
         auth.OnSetCode = cmd =>
         {
             expect(cmd is [0, 3, 0, 0, 51, 0x73, 17, 0x21, .., 0] && cmd.Length == 57);
-            var key = Rfc2898DeriveBytes.Pbkdf2("test-only", "12345678"u8, 1000, HashAlgorithmName.SHA1, 16);
+            var key = Rfc2898DeriveBytes.Pbkdf2("012345", "12345678"u8, 1000, HashAlgorithmName.SHA1, 16);
             expect(cmd[8..24].SequenceEqual(key));
             expect(cmd[36..56].SequenceEqual(HMACSHA1.HashData(key, cmd.AsSpan(26, 8))));
         };
-        protectedSession.SetPassword("test-only", "test-only");
+        protectedSession.SetPassword("012345", "012345");
         expect(auth.Closed && !protectedSession.Unlocked && auth.LastRequest!.All(b => b == 0));
 
         var mismatch = new ScriptCard { Authenticate = _ => [0x75, 20, ..new byte[20], 0x90, 0] };
