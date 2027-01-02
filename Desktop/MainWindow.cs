@@ -34,7 +34,7 @@ public sealed partial class MainWindow : Window
     private Inventory? inventory;
     private ContentDialog? dialog;
     private CancellationTokenSource? reading;
-    private bool busy, scanning, closed;
+    private bool busy, scanning, closed, privacySuspended;
     private readonly AutoLock autoLock = new();
     private readonly DispatcherTimer lockTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private Button lockButton = null!;
@@ -70,6 +70,7 @@ public sealed partial class MainWindow : Window
         var header = Split(Row(8, Glyph("\uE88E"), status), toolbar);
         var stack = Column(12, header, progress, banner, body);
         stack.Padding = new Thickness(28, 24, 28, 32);
+        scroller.ViewChanged += (_, _) => HideAccountHint();
         scroller.Content = stack;
         nav.Content = scroller;
         nav.Loaded += async (_, _) =>
@@ -101,6 +102,33 @@ public sealed partial class MainWindow : Window
             reading?.Cancel();
             if (!busy) { Clear(); key?.Dispose(); }
         };
+    }
+
+    internal bool CanRestoreLocally => !closed && !busy && dialog == null;
+
+    internal void SuspendForPrivacy()
+    {
+        privacySuspended = true;
+        HideAccountHint();
+        dialog?.Hide();
+        reading?.Cancel();
+        ClearCode();
+        banner.IsOpen = false;
+        nav.Visibility = Visibility.Collapsed;
+        body.Children.Clear();
+        // A pending operation still owns the device. Run clears its results
+        // before allowing the local window to return.
+        if (!busy) Clear();
+    }
+
+    internal void RestoreLocally()
+    {
+        Clear();
+        privacySuspended = false;
+        banner.IsOpen = false;
+        Render();
+        nav.Visibility = Visibility.Visible;
+        _ = Scan(true);
     }
 
     private void BuildToolbar()
@@ -175,12 +203,12 @@ public sealed partial class MainWindow : Window
 
     private async Task Scan(bool force)
     {
-        if (busy || scanning || closed) return;
+        if (privacySuspended || busy || scanning || closed) return;
         scanning = true;
         try
         {
             var found = await Task.Run(PicoKey.Discover);
-            if (closed || busy || (!force && devices.SequenceEqual(found))) return;
+            if (privacySuspended || closed || busy || (!force && devices.SequenceEqual(found))) return;
             devices = found;
             var selected = devices.FirstOrDefault(d => d == key?.Device);
             if (selected != null && (!force || inventory != null || oath != null))
@@ -219,7 +247,7 @@ public sealed partial class MainWindow : Window
 
     private async Task Run(string message, Func<Task> job)
     {
-        if (busy || closed) return;
+        if (privacySuspended || busy || closed) return;
         busy = true;
         ClearCode();
         banner.IsOpen = false;
@@ -227,6 +255,7 @@ public sealed partial class MainWindow : Window
         progress.Visibility = Visibility.Visible;
         status.Text = message;
         scroller.ChangeView(null, 0, null, true);
+        HideAccountHint();
         body.Children.Clear();
         try { await job(); }
         catch (OperationCanceledException) { Clear(); }
@@ -248,6 +277,7 @@ public sealed partial class MainWindow : Window
             {
                 nav.IsEnabled = true;
                 progress.Visibility = Visibility.Collapsed;
+                if (privacySuspended) Clear();
                 if (inventory == null && oath == null) EndSession();
                 if (!LockIfExpired()) Render();
             }
@@ -256,7 +286,9 @@ public sealed partial class MainWindow : Window
 
     private void Render()
     {
+        if (privacySuspended) return;
         ClearCode();
+        HideAccountHint();
         body.Children.Clear();
         scroller.ChangeView(null, 0, null, true);
         status.Text = key == null ? Ui.Disconnected : Ui.Connected + key.Info.Firmware;

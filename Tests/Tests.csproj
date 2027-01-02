@@ -5,7 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Core/Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj" />
+    <Compile Include="../Desktop/SessionPrivacy.cs" Link="SessionPrivacy.cs" />
+  </ItemGroup>
   <Target Name="TestDouble" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
     <Exec Command="cc -Wall -Werror -shared -fPIC fake.c -o &quot;$(TargetDir)libfido2.so&quot;"/>
   </Target>

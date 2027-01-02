@@ -7,6 +7,41 @@ namespace PicoManager;
 public sealed partial class MainWindow
 {
     private TitleBar? titleBar;
+    private Border? accountHint;
+    private TextBlock? hintOwner;
+
+    private void ShowAccountHint(TextBlock name)
+    {
+        if (privacySuspended || Content is not Grid root || root.ActualWidth < 64) return;
+        HideAccountHint();
+        var hint = new Border
+        {
+            Child = Label(name.Text, 13), MaxWidth = Math.Min(400, root.ActualWidth - 24),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Dark
+                ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White),
+            BorderBrush = Muted, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(10, 6, 10, 6), IsHitTestVisible = false
+        };
+        hint.Measure(new Windows.Foundation.Size(hint.MaxWidth, double.PositiveInfinity));
+        var point = name.TransformToVisual(root).TransformPoint(default);
+        double x = Math.Clamp(point.X, 0, Math.Max(0, root.ActualWidth - hint.DesiredSize.Width - 8));
+        double y = point.Y + name.ActualHeight + 4;
+        if (y + hint.DesiredSize.Height > root.ActualHeight) y = Math.Max(0, point.Y - hint.DesiredSize.Height - 4);
+        hint.Margin = new Thickness(x, y, 0, 0);
+        Grid.SetRowSpan(hint, 2);
+        root.Children.Add(hint);
+        accountHint = hint;
+        hintOwner = name;
+    }
+
+    private void HideAccountHint(TextBlock? owner = null)
+    {
+        if (accountHint == null || (owner != null && owner != hintOwner)) return;
+        if (Content is Grid root) root.Children.Remove(accountHint);
+        accountHint = null;
+        hintOwner = null;
+    }
 
     private void AttachWindowContent()
     {

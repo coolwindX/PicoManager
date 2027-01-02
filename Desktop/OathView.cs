@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     private OathSession? oath;
 
     private bool IsCurrentOath(OathSession session) =>
-        !busy && !closed && calculating == null && oath == session && !autoLock.Expired &&
+        !privacySuspended && !busy && !closed && calculating == null && oath == session && !autoLock.Expired &&
         (ReferenceEquals(nav.SelectedItem, oathPage) || ReferenceEquals(nav.SelectedItem, pinPage));
 
     private async Task<OathSession?> OpenOathSession()
@@ -113,8 +113,16 @@ public sealed partial class MainWindow
         {
             line.TextWrapping = TextWrapping.NoWrap;
             line.TextTrimming = TextTrimming.CharacterEllipsis;
-            ToolTipService.SetToolTip(line, line.Text);
         }
+        // Keep the account name on the protected XAML surface. A platform
+        // tooltip may be hosted in a separate, unprotected popup window.
+        name.PointerEntered += (_, _) =>
+        {
+            if (name.IsTextTrimmed) ShowAccountHint(name);
+        };
+        name.PointerExited += (_, _) => HideAccountHint(name);
+        name.Unloaded += (_, _) => HideAccountHint(name);
+        ToolTipService.SetToolTip(summary, summary.Text);
         var details = Column(4, name, summary);
         var slot = new Grid { Visibility = Visibility.Collapsed };
         string caption = account.Hotp ? Ui.NextCode : Ui.Generate;

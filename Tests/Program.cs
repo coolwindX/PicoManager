@@ -14,6 +14,7 @@ void Reject(Action action, string message)
     throw new Exception("Expected failure");
 }
 
+SessionPrivacyTests.Run(Expect);
 LanguageTests.Run(Expect, Reject);
 Expect(Policy.NewPin("🔐abc", "🔐abc", 4, null) == "🔐abc");
 Reject(() => Policy.NewPin("🔐ab", "🔐ab", 4, null), "至少");

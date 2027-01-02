@@ -467,6 +467,10 @@ public static class Ui
     public static string Regenerate => Chinese ? "请重新生成验证码。" : "Generate a new code.";
     public static string TimeLeft(long seconds) => Chinese ? $"剩余 {seconds} 秒" : $"{seconds} s left";
 
+    public static string CaptureFailed => Chinese
+        ? "Windows 无法启用窗口捕获保护。为避免泄露凭据，应用将关闭。请在本机 Windows 10 版本 2004 或更高版本中重试。"
+        : "Windows could not enable screen capture protection. PicoManager will close to protect your credentials. Try again locally on Windows 10 version 2004 or later.";
+
     // SecurityView
     public static string Language => Chinese ? "界面语言" : "Display language";
     public static string FollowSystem => Chinese ? "跟随系统" : "Use system language";

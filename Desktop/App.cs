@@ -10,6 +10,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private XamlControlsXamlMetaDataProvider? provider;
     private XamlControlsXamlMetaDataProvider Provider => provider ??= new();
     private Window? window;
+    private WindowPrivacy? privacy;
 
     public App()
     {
@@ -22,6 +23,12 @@ public sealed partial class App : Application, IXamlMetadataProvider
         Startup.Log("08 OnLaunched");
         try
         {
+            if (WindowPrivacy.Remote)
+            {
+                Startup.Log("Remote session detected before launch");
+                Exit();
+                return;
+            }
             if (Startup.Minimal)
             {
                 Startup.Log("09 Minimal window without controls resources or HID");
@@ -34,6 +41,19 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 Startup.Log("09b XamlControlsResources loaded");
                 Startup.Log("10 Creating MainWindow");
                 window = new MainWindow();
+            }
+
+            privacy = new WindowPrivacy(window);
+            if (!privacy.Start())
+            {
+                WindowPrivacy.ReportFailure();
+                Exit();
+                return;
+            }
+            if (WindowPrivacy.Remote)
+            {
+                Exit();
+                return;
             }
 
             bool activated = false;

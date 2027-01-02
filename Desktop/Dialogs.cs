@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     private async Task<ContentDialogResult> Ask(string title, UIElement content, string primary,
         string secondary = "", bool destructive = false, Action? validate = null)
     {
-        if (dialog != null || busy || closed || LockIfExpired()) return ContentDialogResult.None;
+        if (privacySuspended || dialog != null || busy || closed || LockIfExpired()) return ContentDialogResult.None;
         var error = Label("");
         error.Visibility = Visibility.Collapsed;
         var prompt = new ContentDialog
@@ -26,7 +26,11 @@ public sealed partial class MainWindow
             catch (DeviceError ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; args.Cancel = true; }
         };
         dialog = prompt;
-        try { return await prompt.ShowAsync(); }
+        try
+        {
+            var answer = await prompt.ShowAsync();
+            return privacySuspended ? ContentDialogResult.None : answer;
+        }
         finally { dialog = null; }
     }
 
