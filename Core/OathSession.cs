@@ -8,6 +8,11 @@ namespace PicoManager;
 public enum OathAccess { Open, Password, Pin }
 public sealed record OathCode(string Value, long? ExpiresAt)
 {
+    // Check the same window for both display and copy. A clock jump back
+    // before the generating time step also invalidates the code.
+    public bool IsValidAt(long now, int period) => ExpiresAt is not long end ||
+        (period > 0 && now >= end - period && now < end);
+
     public override string ToString() => "[OATH]";
 }
 

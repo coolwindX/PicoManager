@@ -23,13 +23,13 @@ Only **discoverable passkey credentials** stored on the selected key appear in t
 
 - Windows 10 version 2004 (build 19041) or later, x64.
 - [Windows App Runtime 1.8 x64](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) and the [Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- A USB key running [Pico FIDO](https://github.com/polhenarejos/pico-fido). PicoManager 1.2.0 targets the RP2350 USB build of firmware v8.4.
+- A USB key running [Pico FIDO](https://github.com/polhenarejos/pico-fido). PicoManager 1.2.1 targets the RP2350 USB build of firmware v8.4.
 
 The app checks both USB VID:PID `2E8A:10FE` and AAGUID `89fb94b7-06c9-3673-9b7e-30526d968145`. Custom IDs, BOOTSEL mode or a board running MicroPython can prevent detection. These identifiers describe a device model and do not prove authenticity.
 
 ## Getting started
 
-1. Download the unsigned Windows x64 ZIP from [Releases](https://github.com/coolwindX/PicoManager/releases/latest) or [build from source](#build-from-source). GitHub's **Code → Download ZIP** contains source files. For an application ZIP, compare the output of `Get-FileHash .\PicoManager-1.2.0-win-x64-unsigned.zip -Algorithm SHA256` with the published checksum if available.
+1. Download the unsigned Windows x64 ZIP from [Releases](https://github.com/coolwindX/PicoManager/releases/latest) or [build from source](#build-from-source). GitHub's **Code → Download ZIP** contains source files. For an application ZIP, compare the output of `Get-FileHash .\PicoManager-1.2.1-win-x64-unsigned.zip -Algorithm SHA256` with the published checksum if available.
 2. Extract the **entire** application ZIP to a new folder that other users cannot modify. The package includes .NET 8 and libfido2. Start **PicoManager.exe**. Direct USB HID access requires administrator privileges. GitHub builds are unsigned by default, so Windows may display an unknown publisher. Only run a build you trust.
 3. Insert your key. If several keys are connected, select the intended one. The six-character label comes from the local HID path and may change when you switch USB ports.
 4. For a new key, choose **Security settings → FIDO PIN → Set PIN**. Otherwise open **Passkeys → Unlock passkeys** and enter the key's PIN. If the device requests physical confirmation, briefly press and release its BOOT button.
@@ -49,7 +49,7 @@ You can switch windows to copy the enrollment link or setup key while adding an 
 1. Open **OATH codes → Read accounts**. Windows must expose the key as a CCID smart card reader. Close other smart card tools first. PicoManager matches the reader to the selected HID device through its USB parent and opens it exclusively. It stops if it cannot establish a unique match.
 2. If prompted, enter the OATH access password or the separate OTP PIN. Never guess a PIN. This firmware allows only three OTP PIN attempts. Your FIDO PIN is independent.
 3. Choose **Add account**. Paste an `otpauth://totp/…` or `otpauth://hotp/…` URI, or enter the Base32 secret and account details manually. Check the name, type, algorithm, digits and period or initial counter. Enable physical confirmation if desired. Confirm the preview to write the account. The app rejects duplicate names instead of overwriting them.
-4. Choose **Generate code** for TOTP. Check the PC clock if codes fail. The code disappears when its period ends. **Next code** for HOTP asks for confirmation because each request advances the device counter. If a request times out, the counter may already have advanced. No failed command is automatically retried.
+4. Choose **Generate code** for TOTP. The code and countdown appear in the account row. Use the copy or hide icon beside the code. Hover over a shortened name to see the full account. The code disappears when its period ends. Check the PC clock if codes fail. **Next code** for HOTP asks for confirmation because each request advances the device counter. If a request times out, the counter may already have advanced. No failed command is automatically retried.
 5. **Copy** requests that Windows exclude the code from clipboard history and synchronization. Other local apps can still read the clipboard. Clear it after use. **…** opens rename and delete actions. Deletion is permanent and does not disable two-factor authentication at the website.
 
 Supported parameters include SHA-1, SHA-256 and SHA-512, 6–8 digits and secrets up to 64 decoded bytes. TOTP uses 30 seconds by default. Custom periods use a `seconds/name` prefix. Entries with password-safe metadata or an unsupported type are view-only. Imported secrets pass through the PC during enrollment. The app does not save them to disk or read them back from the key.
@@ -94,13 +94,13 @@ Start-Process .\Desktop\bin\Debug\net8.0-windows10.0.19041.0\win-x64\PicoManager
 
 ### Automatic releases
 
-[Release Windows x64](https://github.com/coolwindX/PicoManager/actions/workflows/release.yml) runs when the version in `Desktop/Desktop.csproj` changes on `main`. Set a new numeric version such as `1.2.1`. After tests, resource checks and SHA-256 verification pass, the workflow creates a matching `v1.2.1` tag and publishes the unsigned Windows x64 ZIP and checksum. Existing tags are skipped. You can also run the workflow manually on `main` for an unpublished version. GitHub builds do not use signing credentials.
+[Release Windows x64](https://github.com/coolwindX/PicoManager/actions/workflows/release.yml) runs when the version in `Desktop/Desktop.csproj` changes on `main`. Set a new numeric version such as `1.2.2`. After tests, resource checks and SHA-256 verification pass, the workflow creates a matching `v1.2.2` tag and publishes the unsigned Windows x64 ZIP and checksum. Existing tags are skipped. You can also run the workflow manually on `main` for an unpublished version. GitHub builds do not use signing credentials.
 
 ### Tests and packaging
 
 - `dotnet run --project Tests -c Release` runs managed checks including scripted smart card responses, RFC 4226/6238 examples, OATH authentication, writes, pagination and hardware status decoding. These tests do not replace Windows CCID testing. On Linux it also builds a libfido2 test double using `cc` to exercise device selection, PIN errors, disconnects, capacity, renaming and deletion without hardware.
 - On Windows, run `.\Tests\Smoke.ps1 -Exe 'C:\path\to\PicoManager.exe'` in an elevated PowerShell session to check the WinUI title bar, window activation, first view and initial device scan. The test expects a system with custom title bar support.
-- To package on Linux x64, install the .NET 8 SDK, Python 3, a C compiler and Wine with MSXML support. Set `MAKEPRI_EXE` to the absolute path of the Windows SDK x64 `makepri.exe` (tested with 10.0.19041.1). Set `WINE64` if the launcher is not named `wine64`. Run `python3 release.py` to test, publish, verify resources and write `dist/PicoManager-1.2.0-win-x64-unsigned.zip` and its `.sha256` file. No signing tools or credentials are needed.
+- To package on Linux x64, install the .NET 8 SDK, Python 3, a C compiler and Wine with MSXML support. Set `MAKEPRI_EXE` to the absolute path of the Windows SDK x64 `makepri.exe` (tested with 10.0.19041.1). Set `WINE64` if the launcher is not named `wine64`. Run `python3 release.py` to test, publish, verify resources and write `dist/PicoManager-1.2.1-win-x64-unsigned.zip` and its `.sha256` file. No signing tools or credentials are needed.
 
 For a hardware check, connect two keys and verify that OATH actions affect only the selected key. With a disposable account, compare a TOTP code against an independent authenticator, test button confirmation, rename it, reconnect and verify persistence before deleting it. Check that HOTP advances once per confirmed request. Verify that switching windows during enrollment keeps the dialog open, and that manual lock, timeout and removal of the key clear both sessions. Avoid incorrect PIN attempts.
 

@@ -14,7 +14,11 @@ public sealed partial class MainWindow : Window
         OpenPaneLength = 210, ExpandedModeThresholdWidth = 820, CompactModeThresholdWidth = 550,
         PaneTitle = "PICO FIDO", IsPaneOpen = true, AlwaysShowHeader = false
     };
-    private readonly ComboBox selector = new() { PlaceholderText = Ui.NoDevice, MinWidth = 182 };
+    private readonly ComboBox selector = new()
+    {
+        PlaceholderText = Ui.NoDevice, MinWidth = 182, Height = CommandHeight,
+        VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+    };
     private readonly TextBlock status = Label(Ui.Detecting, 13);
     private readonly StackPanel body = Column(18);
     private readonly InfoBar banner = new() { IsClosable = true };
@@ -118,7 +122,9 @@ public sealed partial class MainWindow : Window
     private void CloseOath()
     {
         ClearCode();
-        oath?.Dispose();
+        // PC/SC may still be waiting for a button press. In that case the
+        // calculation owns the handle until it returns, even after a lock.
+        if (oath != calculating) oath?.Dispose();
         oath = null;
         if (inventory == null) EndSession();
     }
@@ -250,6 +256,7 @@ public sealed partial class MainWindow : Window
 
     private void Render()
     {
+        ClearCode();
         body.Children.Clear();
         scroller.ChangeView(null, 0, null, true);
         status.Text = key == null ? Ui.Disconnected : Ui.Connected + key.Info.Firmware;

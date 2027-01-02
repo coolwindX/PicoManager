@@ -15,6 +15,7 @@ public sealed partial class MainWindow
         var language = LanguageSettings.Current;
         var picker = new ComboBox
         {
+            Height = CommandHeight, VerticalContentAlignment = VerticalAlignment.Center,
             MinWidth = 165,
             ItemsSource = new[] { Ui.FollowSystem, "English", "简体中文" },
             SelectedIndex = (int)language.Choice
@@ -56,6 +57,7 @@ public sealed partial class MainWindow
         RenderLanguage();
         var interval = new ComboBox
         {
+            Height = CommandHeight, VerticalContentAlignment = VerticalAlignment.Center,
             MinWidth = 110,
             ItemsSource = AutoLock.Options.Select(LockLabel).ToArray(),
             SelectedIndex = AutoLock.Options.ToList().IndexOf(autoLock.Seconds)

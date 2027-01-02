@@ -79,6 +79,14 @@ internal static class OathTests
         card.Step("00A200010D7101417408000000000000000100", "76050841397EEA9000");
         var code = session.Calculate(session.Accounts.Single(), 59);
         expect(code.Value == "94287082" && code.ExpiresAt == 60);
+        // A response may arrive after the step changes, or the PC clock
+        // may move backwards while a code is visible. Neither may be copied.
+        expect(!code.IsValidAt(29, 30));
+        expect(code.IsValidAt(30, 30) && code.IsValidAt(59, 30));
+        expect(!code.IsValidAt(60, 30) && !code.IsValidAt(61, 30));
+        expect(!code.IsValidAt(59, 0));
+        expect(code.IsValidAt(0, 60) && !code.IsValidAt(60, 60));
+        expect(card.Calculations == 1 && card.Script.Count == 0);
         var old = session.Accounts.Single();
         card.Step(List, Totp + "9000");
         card.Step("000500000671014171014300");
@@ -101,7 +109,10 @@ internal static class OathTests
         const string next = "00A200010D7101427408000000000000000000";
         card.Step(List, Hotp + "9000");
         card.Step(next, "7605064C93CF189000");
-        expect(session.Calculate(session.Accounts.Single(), 1) is { Value: "755224", ExpiresAt: null });
+        var eventCode = session.Calculate(session.Accounts.Single(), 1);
+        expect(eventCode is { Value: "755224", ExpiresAt: null });
+        expect(eventCode.IsValidAt(1, 0) && eventCode.IsValidAt(86400, 0));
+        expect(card.Calculations == 2 && card.Script.Count == 0);
         card.Step(List, Hotp + "9000");
         card.Step(next, "disconnect");
         reject(() => session.Calculate(session.Accounts.Single()), "断开");

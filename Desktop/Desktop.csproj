@@ -7,7 +7,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>PicoManager</AssemblyName>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <WindowsPackageType>None</WindowsPackageType>
     <UseWinUI>true</UseWinUI>
     <!-- Non-Windows release builds run the Windows SDK MakePri tool in release.py. -->

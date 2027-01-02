@@ -452,7 +452,7 @@ public static class Ui
         Chinese ? "每次生成都会推进密钥的计数器。请只在网站需要时生成，连续生成可能导致不同步。"
                 : "Each code advances the counter on the key. Generate a code only when the site requests one to avoid losing sync.";
     public static string GenerateOnce => Chinese ? "生成一次" : "Generate once";
-    public static string PressBoot => Chinese ? "请短按 BOOT 确认…" : "Press and release BOOT to confirm…";
+    public static string PressBoot => Chinese ? "请短按 BOOT" : "Press BOOT";
     public static string Generating => Chinese ? "正在生成验证码…" : "Generating code…";
     public static string Copy => Chinese ? "复制" : "Copy";
     public static string Copied => Chinese ? "已复制验证码" : "Code copied";

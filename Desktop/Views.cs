@@ -8,6 +8,7 @@ namespace PicoManager;
 
 public sealed partial class MainWindow
 {
+    private const double CommandHeight = 36;
     private bool Dark => nav.ActualTheme == ElementTheme.Dark;
     private SolidColorBrush Muted => new(Dark ? Color.FromArgb(255, 193, 202, 212) : Color.FromArgb(255, 83, 96, 108));
     private SolidColorBrush Accent => new(Dark ? Color.FromArgb(255, 101, 229, 209) : Color.FromArgb(255, 0, 104, 104));
@@ -90,9 +91,26 @@ public sealed partial class MainWindow
         return card;
     }
 
+    private static Button IconButton(string name, string glyph, Action<Button> action)
+    {
+        var button = new Button
+        {
+            Content = Glyph(glyph), Width = CommandHeight, Height = CommandHeight,
+            Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTipService.SetToolTip(button, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => action(button);
+        return button;
+    }
+
     private static Button ActionButton(string name, string glyph, Action action, bool primary = false)
     {
-        var button = new Button { Content = Row(8, Glyph(glyph, 15), Label(name)), Padding = new Thickness(14, 8, 14, 8) };
+        var button = new Button
+        {
+            Content = Row(8, Glyph(glyph, 15), Label(name)), Height = CommandHeight,
+            Padding = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center
+        };
         if (primary && Application.Current.Resources.TryGetValue("AccentButtonStyle", out var style)
             && style is Style accent) button.Style = accent;
         button.Click += (_, _) => action();
